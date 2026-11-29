@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'bluetooth_screen.dart';
@@ -48,14 +50,22 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
     }
   }
 
+  static const MethodChannel _deviceChannel = MethodChannel(
+    'com.mostafanazar.nexora/device',
+  );
+
   Future<void> _openSystemSettings() async {
     try {
-      final uri = Uri.parse('app-settings:');
-      if (!await canLaunchUrl(uri)) {
-        throw StateError('System connectivity settings are unavailable.');
-      }
-      if (!await launchUrl(uri)) {
-        throw StateError('The system settings screen did not open.');
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        await _deviceChannel.invokeMethod<bool>('openConnectivitySettings');
+      } else {
+        final uri = Uri.parse('app-settings:');
+        if (!await canLaunchUrl(uri)) {
+          throw StateError('System connectivity settings are unavailable.');
+        }
+        if (!await launchUrl(uri)) {
+          throw StateError('The system settings screen did not open.');
+        }
       }
       if (mounted) AppToast.success(context, 'Connectivity settings opened.');
     } catch (error) {

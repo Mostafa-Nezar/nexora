@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/services.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
@@ -16,9 +17,14 @@ class DeviceControlsScreen extends StatefulWidget {
 }
 
 class _DeviceControlsScreenState extends State<DeviceControlsScreen> {
+  static const MethodChannel _deviceChannel = MethodChannel(
+    'com.mostafanazar.nexora/device',
+  );
+
   final Battery _battery = Battery();
   final DeviceInfoPlugin _deviceInfoPlugin = DeviceInfoPlugin();
 
+  bool _isTorchOn = false;
   int _batteryLevel = 0;
   BatteryState _batteryState = BatteryState.unknown;
   StreamSubscription<BatteryState>? _batterySubscription;
@@ -31,6 +37,26 @@ class _DeviceControlsScreenState extends State<DeviceControlsScreen> {
 
   // Device Info
   Map<String, dynamic> _deviceData = {};
+
+  Future<void> _toggleTorch(bool value) async {
+    try {
+      await _deviceChannel.invokeMethod<bool>('setTorch', {'enabled': value});
+      if (mounted) {
+        setState(() => _isTorchOn = value);
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        AppToast.error(
+          context,
+          error.message ?? 'Could not toggle flashlight.',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        AppToast.error(context, 'Could not toggle flashlight: $error');
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -176,19 +202,14 @@ class _DeviceControlsScreenState extends State<DeviceControlsScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Torch control is unavailable',
-                  style: TextStyle(color: Colors.white70, fontSize: 16),
+                Text(
+                  _isTorchOn ? 'Torch is ON' : 'Torch is OFF',
+                  style: const TextStyle(color: Colors.white70, fontSize: 16),
                 ),
                 Switch(
-                  value: false,
+                  value: _isTorchOn,
                   activeThumbColor: Colors.amberAccent,
-                  onChanged: (_) {
-                    AppToast.error(
-                      context,
-                      'Flashlight control is not available yet.',
-                    );
-                  },
+                  onChanged: _toggleTorch,
                 ),
               ],
             ),
