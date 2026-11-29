@@ -52,10 +52,15 @@ class MainActivity : FlutterActivity() {
                     }
                     "openConnectivitySettings" -> {
                         try {
-                            startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                            } else {
+                                Intent(Settings.ACTION_WIFI_SETTINGS)
+                            }
+                            startActivity(intent)
                             result.success(true)
                         } catch (e: Exception) {
-                            result.error("SETTINGS_ERROR", e.localizedMessage ?: "Could not open Wi-Fi settings.", null)
+                            result.error("SETTINGS_ERROR", e.localizedMessage ?: "Could not open connectivity panel.", null)
                         }
                     }
                     else -> result.notImplemented()

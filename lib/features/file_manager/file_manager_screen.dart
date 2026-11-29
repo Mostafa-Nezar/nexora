@@ -56,18 +56,165 @@ class _FileManagerScreenState extends State<FileManagerScreen>
     }
   }
 
-  Future<void> _createSampleFile() async {
+  Future<Directory> _getTargetDirectory() async {
+    if (Platform.isAndroid) {
+      final downloadsDir = Directory('/storage/emulated/0/Download');
+      if (await downloadsDir.exists()) {
+        return downloadsDir;
+      }
+      final externalDir = await getExternalStorageDirectory();
+      if (externalDir != null) {
+        return externalDir;
+      }
+    }
+    return getApplicationDocumentsDirectory();
+  }
+
+  Future<void> _createCustomFile() async {
+    final nameController = TextEditingController();
+    final contentController = TextEditingController();
+    String selectedExt = '.txt';
+    const extensions = ['.txt', '.md', '.json', '.csv', '.log', '.html', '.xml'];
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF0F172A),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          title: const Text(
+            'Create New File',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    labelText: 'File Name',
+                    hintText: 'e.g. notes',
+                    labelStyle: const TextStyle(color: Colors.white70),
+                    hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.35)),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.cyanAccent),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedExt,
+                  dropdownColor: const Color(0xFF1E293B),
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    labelText: 'Extension',
+                    labelStyle: const TextStyle(color: Colors.white70),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.cyanAccent),
+                    ),
+                  ),
+                  items: extensions
+                      .map((ext) => DropdownMenuItem(value: ext, child: Text(ext)))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setDialogState(() => selectedExt = val);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: contentController,
+                  maxLines: 3,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    labelText: 'Content (Optional)',
+                    hintText: 'Write file content here...',
+                    labelStyle: const TextStyle(color: Colors.white70),
+                    hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.35)),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.cyanAccent),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.cyanAccent,
+                foregroundColor: Colors.black,
+              ),
+              child: const Text('Create', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final rawName = nameController.text.trim();
+    if (rawName.isEmpty) {
+      if (mounted) AppToast.error(context, 'Please enter a file name.');
+      return;
+    }
+
+    final fileName = rawName.contains('.') ? rawName : '$rawName$selectedExt';
+    final content = contentController.text;
+
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File(
-        '${dir.path}/Nexora_Sample_${DateTime.now().millisecondsSinceEpoch}.txt',
+      Directory dir = await _getTargetDirectory();
+      File file = File('${dir.path}/$fileName');
+      try {
+        await file.writeAsString(content);
+      } catch (_) {
+        // Fallback to app documents directory if public Download is restricted
+        dir = await getApplicationDocumentsDirectory();
+        file = File('${dir.path}/$fileName');
+        await file.writeAsString(content);
+      }
+
+      final fileSize = await file.length();
+      final platformFile = PlatformFile(
+        name: fileName,
+        path: file.path,
+        size: fileSize,
       );
-      await file.writeAsString(
-        'Nexora — File Manager & Storage\nCreated at: ${DateTime.now()}\n\nSample document generated by Nexora.',
-      );
+
       HapticFeedback.lightImpact();
       if (mounted) {
-        AppToast.success(context, 'Sample file created: ${file.path.split('/').last}');
+        setState(() {
+          _pickedFiles.insert(0, platformFile);
+        });
+        AppToast.success(context, 'Created: $fileName');
       }
     } catch (e) {
       if (mounted) AppToast.error(context, 'Failed to create file: $e');
@@ -182,7 +329,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                 label: 'Create File',
                 sublabel: 'Sample .txt',
                 color: AppColors.scannerAccent,
-                onTap: _createSampleFile,
+                onTap: _createCustomFile,
               ),
             ),
             const SizedBox(width: 12),
