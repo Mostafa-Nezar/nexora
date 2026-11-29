@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
 import '../scanner/scanner_screen.dart';
 import '../device_controls/device_controls_screen.dart';
-import '../file_manager/file_manager_screen.dart';
+import '../smart_tools/smart_tools_screen.dart';
 import 'home_screen.dart';
 
 class MainNavigationScreen extends StatefulWidget {
@@ -19,12 +19,12 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late int _selectedIndex;
 
-  // The 4 main featured pages from the 9 tool categories
+  // The 4 main featured pages
   final List<Widget> _pages = const [
     HomeScreen(),
+    SmartToolsScreen(),
     ScannerScreen(),
     DeviceControlsScreen(),
-    FileManagerScreen(),
   ];
 
   final List<_NavItemData> _navItems = const [
@@ -32,6 +32,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       icon: Icons.home_outlined,
       activeIcon: Icons.home_rounded,
       label: 'Home',
+    ),
+    _NavItemData(
+      icon: Icons.auto_awesome_outlined,
+      activeIcon: Icons.auto_awesome_rounded,
+      label: 'Smart',
     ),
     _NavItemData(
       icon: Icons.qr_code_scanner_outlined,
@@ -42,11 +47,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       icon: Icons.devices_other_outlined,
       activeIcon: Icons.devices_other_rounded,
       label: 'Device',
-    ),
-    _NavItemData(
-      icon: Icons.folder_open_outlined,
-      activeIcon: Icons.folder_open_rounded,
-      label: 'Files',
     ),
   ];
 
