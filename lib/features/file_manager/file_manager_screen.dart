@@ -58,16 +58,29 @@ class _FileManagerScreenState extends State<FileManagerScreen>
 
   Future<Directory> _getTargetDirectory() async {
     if (Platform.isAndroid) {
-      final downloadsDir = Directory('/storage/emulated/0/Download');
-      if (await downloadsDir.exists()) {
+      final downloadsDir = Directory('/storage/emulated/0/Download/nexora');
+      try {
+        if (!await downloadsDir.exists()) {
+          await downloadsDir.create(recursive: true);
+        }
         return downloadsDir;
-      }
-      final externalDir = await getExternalStorageDirectory();
-      if (externalDir != null) {
-        return externalDir;
+      } catch (_) {
+        final externalDir = await getExternalStorageDirectory();
+        if (externalDir != null) {
+          final fallbackDir = Directory('${externalDir.path}/nexora');
+          if (!await fallbackDir.exists()) {
+            await fallbackDir.create(recursive: true);
+          }
+          return fallbackDir;
+        }
       }
     }
-    return getApplicationDocumentsDirectory();
+    final appDocDir = await getApplicationDocumentsDirectory();
+    final nexoraDir = Directory('${appDocDir.path}/nexora');
+    if (!await nexoraDir.exists()) {
+      await nexoraDir.create(recursive: true);
+    }
+    return nexoraDir;
   }
 
   Future<void> _createCustomFile() async {
