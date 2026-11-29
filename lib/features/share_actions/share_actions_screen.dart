@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/widgets/app_toast.dart';
@@ -151,11 +153,27 @@ class _ShareActionsScreenState extends State<ShareActionsScreen> {
             onShare: () async {
               await Share.share('https://tools.app/demo-item-3829');
             },
-            onSave: () {
-              AppToast.error(
-                context,
-                'Saving is not available for this demonstration item.',
-              );
+            onSave: () async {
+              try {
+                Directory dir = Directory('/storage/emulated/0/Download/nexora');
+                try {
+                  if (!await dir.exists()) await dir.create(recursive: true);
+                } catch (_) {
+                  dir = await getApplicationDocumentsDirectory();
+                }
+                final fileName = 'nexora_shared_${DateTime.now().millisecondsSinceEpoch}.txt';
+                final file = File('${dir.path}/$fileName');
+                await file.writeAsString(
+                  'Confidential file or link: https://tools.app/demo-item-3829',
+                );
+                if (context.mounted) {
+                  AppToast.success(context, 'Saved to Download/nexora/$fileName');
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  AppToast.error(context, 'Failed to save: $e');
+                }
+              }
             },
             onOpenWith: () {
               AppToast.error(

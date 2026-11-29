@@ -85,14 +85,12 @@ class _FileManagerScreenState extends State<FileManagerScreen>
 
   Future<void> _createCustomFile() async {
     final nameController = TextEditingController();
+    final extController = TextEditingController(text: 'txt');
     final contentController = TextEditingController();
-    String selectedExt = '.txt';
-    const extensions = ['.txt', '.md', '.json', '.csv', '.log', '.html', '.xml'];
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
+      builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF0F172A),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -126,13 +124,16 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedExt,
-                  dropdownColor: const Color(0xFF1E293B),
+                TextField(
+                  controller: extController,
                   style: const TextStyle(color: Colors.white),
                   decoration: InputDecoration(
                     labelText: 'Extension',
+                    hintText: 'e.g. txt, png, jpg, json',
+                    prefixText: '.',
+                    prefixStyle: const TextStyle(color: Colors.cyanAccent),
                     labelStyle: const TextStyle(color: Colors.white70),
+                    hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.35)),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
@@ -142,14 +143,6 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                       borderSide: const BorderSide(color: Colors.cyanAccent),
                     ),
                   ),
-                  items: extensions
-                      .map((ext) => DropdownMenuItem(value: ext, child: Text(ext)))
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      setDialogState(() => selectedExt = val);
-                    }
-                  },
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -189,7 +182,6 @@ class _FileManagerScreenState extends State<FileManagerScreen>
             ),
           ],
         ),
-      ),
     );
 
     if (confirmed != true) return;
@@ -200,7 +192,10 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       return;
     }
 
-    final fileName = rawName.contains('.') ? rawName : '$rawName$selectedExt';
+    final rawExt = extController.text.trim().replaceFirst(RegExp(r'^\.+'), '');
+    final fileName = rawName.contains('.') || rawExt.isEmpty
+        ? rawName
+        : '$rawName.$rawExt';
     final content = contentController.text;
 
     try {

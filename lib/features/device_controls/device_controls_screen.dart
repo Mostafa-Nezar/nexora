@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -401,6 +403,29 @@ class _DeviceControlsScreenState extends State<DeviceControlsScreen> {
                 .take(15)
                 .map((e) => '${e.key}: ${e.value}')
                 .join('\n'),
+            onSave: () async {
+              try {
+                Directory dir = Directory('/storage/emulated/0/Download/nexora');
+                try {
+                  if (!await dir.exists()) await dir.create(recursive: true);
+                } catch (_) {
+                  dir = await getApplicationDocumentsDirectory();
+                }
+                final fileName = 'device_info_${DateTime.now().millisecondsSinceEpoch}.txt';
+                final file = File('${dir.path}/$fileName');
+                final content = _deviceData.entries
+                    .map((e) => '${e.key}: ${e.value}')
+                    .join('\n');
+                await file.writeAsString(content);
+                if (context.mounted) {
+                  AppToast.success(context, 'Saved to Download/nexora/$fileName');
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  AppToast.error(context, 'Failed to save: $e');
+                }
+              }
+            },
             child: _buildCard(
               title: 'Device & OS Information (Long-press for options)',
               icon: Icons.info_outline,
