@@ -34,8 +34,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       label: 'Home',
     ),
     _NavItemData(
-      icon: Icons.auto_awesome_outlined,
-      activeIcon: Icons.auto_awesome_rounded,
+      icon: Icons.bolt_outlined,
+      activeIcon: Icons.bolt_rounded,
       label: 'Smart',
     ),
     _NavItemData(
