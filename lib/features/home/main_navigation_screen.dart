@@ -96,7 +96,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             Positioned(
               left: 0,
               right: 0,
-              bottom: 0,
+              bottom: 16,
               child: _buildCustomBottomNav(),
             ),
           ],
@@ -184,14 +184,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   Widget _buildCustomBottomNav() {
-    final bottomInset = MediaQuery.of(context).viewPadding.bottom;
-
     return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: bottomInset > 0 ? bottomInset + 8 : 16,
-      ),
+      padding: const EdgeInsets.only(left: 16, right: 16),
       child: Container(
         key: const Key('main-bottom-navigation'),
         height: 62,
