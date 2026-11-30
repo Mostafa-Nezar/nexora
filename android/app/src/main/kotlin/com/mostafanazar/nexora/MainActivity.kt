@@ -305,6 +305,54 @@ class MainActivity : FlutterFragmentActivity() {
                             result.error("PAIR_ERROR", e.localizedMessage ?: "Failed to pair device.", null)
                         }
                     }
+                    "shareViaBluetooth" -> {
+                        val paths = call.argument<List<String>>("paths")
+                        if (paths.isNullOrEmpty()) {
+                            result.error("INVALID_ARGS", "No file paths provided.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val uris = ArrayList<android.net.Uri>()
+                            for (p in paths) {
+                                val f = File(p)
+                                if (f.exists()) {
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                                        this,
+                                        "$packageName.flutter.share_provider",
+                                        f
+                                    )
+                                    uris.add(uri)
+                                }
+                            }
+                            if (uris.isEmpty()) {
+                                result.error("FILE_NOT_FOUND", "Selected files do not exist.", null)
+                                return@setMethodCallHandler
+                            }
+                            val intent = if (uris.size == 1) {
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "*/*"
+                                    putExtra(Intent.EXTRA_STREAM, uris[0])
+                                }
+                            } else {
+                                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                    type = "*/*"
+                                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                }
+                            }
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            intent.setPackage("com.android.bluetooth")
+                            try {
+                                startActivity(intent)
+                            } catch (_: Exception) {
+                                // Fallback to chooser if com.android.bluetooth package differs on OEM
+                                intent.setPackage(null)
+                                startActivity(Intent.createChooser(intent, "Share via Bluetooth"))
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("BT_SHARE_ERROR", e.localizedMessage ?: "Failed to share via Bluetooth.", null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

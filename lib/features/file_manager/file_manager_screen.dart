@@ -243,6 +243,22 @@ class _FileManagerScreenState extends State<FileManagerScreen>
     await Share.shareXFiles([XFile(path)], text: 'Sharing ${file.name}');
   }
 
+  Future<void> _shareFilesViaBluetooth(List<PlatformFile> files) async {
+    final paths = files.map((f) => f.path).whereType<String>().toList();
+    if (paths.isEmpty) {
+      if (mounted) AppToast.error(context, 'Selected files have no local path.');
+      return;
+    }
+    try {
+      const btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
+      await btChannel.invokeMethod('shareViaBluetooth', {'paths': paths});
+    } catch (e) {
+      if (mounted) {
+        AppToast.error(context, 'Bluetooth share failed: $e');
+      }
+    }
+  }
+
   void _removeFile(PlatformFile file) {
     setState(() => _pickedFiles.remove(file));
     HapticFeedback.selectionClick();
@@ -731,6 +747,18 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                 title: 'Share via System',
                 subtitle: 'Open native share sheet',
                 onTap: () => _shareFile(file),
+              ),
+              _buildSheetAction(
+                ctx,
+                icon: Icons.bluetooth_rounded,
+                color: Colors.lightBlueAccent,
+                title: 'Share via Bluetooth',
+                subtitle: _pickedFiles.length > 1
+                    ? 'Send ${_pickedFiles.length} selected files via Bluetooth'
+                    : 'Send file via Bluetooth',
+                onTap: () => _shareFilesViaBluetooth(
+                  _pickedFiles.length > 1 ? _pickedFiles : [file],
+                ),
               ),
               _buildSheetAction(
                 ctx,
