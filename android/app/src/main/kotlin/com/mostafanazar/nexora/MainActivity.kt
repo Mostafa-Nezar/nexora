@@ -1,7 +1,15 @@
 package com.mostafanazar.nexora
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.camera2.CameraCharacteristics
@@ -10,15 +18,83 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 
 class MainActivity : FlutterFragmentActivity() {
     private val channelName = "com.mostafanazar.nexora/device"
+    private val btChannelName = "com.mostafanazar.nexora/bluetooth"
+    private val btEventChannelName = "com.mostafanazar.nexora/bluetooth_events"
+    private val btPermissionRequestCode = 9001
+
+    private var pendingPermissionResult: MethodChannel.Result? = null
+    private var btEventSink: EventChannel.EventSink? = null
+    private var btReceiverRegistered = false
+
+    private val bluetoothAdapter: BluetoothAdapter? by lazy {
+        val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        manager?.adapter
+    }
+
+    private val btReceiver = object : BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                BluetoothDevice.ACTION_FOUND -> {
+                    val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
+                    if (device != null) {
+                        val name = try { device.name } catch (_: SecurityException) { null }
+                        val bonded = try { device.bondState == BluetoothDevice.BOND_BONDED } catch (_: SecurityException) { false }
+                        val deviceType = try { device.type } catch (_: SecurityException) { BluetoothDevice.DEVICE_TYPE_UNKNOWN }
+                        btEventSink?.success(
+                            mapOf(
+                                "event" to "device_found",
+                                "name" to (name ?: ""),
+                                "address" to device.address,
+                                "rssi" to rssi,
+                                "bonded" to bonded,
+                                "deviceType" to deviceType
+                            )
+                        )
+                    }
+                }
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                    btEventSink?.success(mapOf("event" to "discovery_finished"))
+                }
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+                    if (device != null) {
+                        btEventSink?.success(
+                            mapOf(
+                                "event" to "bond_state_changed",
+                                "address" to device.address,
+                                "bondState" to bondState
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,5 +215,147 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, btEventChannelName)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    btEventSink = events
+                    registerBtReceiver()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    btEventSink = null
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, btChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "requestPermissions" -> {
+                        val perms = requiredBluetoothPermissions()
+                        val missing = perms.filter {
+                            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                        }
+                        if (missing.isEmpty()) {
+                            result.success(true)
+                        } else {
+                            pendingPermissionResult = result
+                            ActivityCompat.requestPermissions(this, missing.toTypedArray(), btPermissionRequestCode)
+                        }
+                    }
+                    "startClassicDiscovery" -> {
+                        val adapter = bluetoothAdapter
+                        if (adapter == null || !adapter.isEnabled) {
+                            result.error("BT_OFF", "Bluetooth adapter is not enabled.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            registerBtReceiver()
+                            @SuppressLint("MissingPermission")
+                            if (adapter.isDiscovering) {
+                                adapter.cancelDiscovery()
+                            }
+                            @SuppressLint("MissingPermission")
+                            val started = adapter.startDiscovery()
+                            result.success(started)
+                        } catch (e: SecurityException) {
+                            result.error("PERMISSION_DENIED", e.localizedMessage ?: "Missing Bluetooth permissions.", null)
+                        } catch (e: Exception) {
+                            result.error("DISCOVERY_ERROR", e.localizedMessage ?: "Failed to start classic discovery.", null)
+                        }
+                    }
+                    "stopClassicDiscovery" -> {
+                        try {
+                            @SuppressLint("MissingPermission")
+                            bluetoothAdapter?.cancelDiscovery()
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "pairDevice" -> {
+                        val address = call.argument<String>("address")
+                        if (address == null) {
+                            result.error("INVALID_ARGS", "Missing device address.", null)
+                            return@setMethodCallHandler
+                        }
+                        val adapter = bluetoothAdapter
+                        if (adapter == null || !adapter.isEnabled) {
+                            result.error("BT_OFF", "Bluetooth adapter is not enabled.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            registerBtReceiver()
+                            @SuppressLint("MissingPermission")
+                            if (adapter.isDiscovering) {
+                                adapter.cancelDiscovery()
+                            }
+                            val device = adapter.getRemoteDevice(address)
+                            @SuppressLint("MissingPermission")
+                            if (device.bondState == BluetoothDevice.BOND_BONDED) {
+                                result.success("already_bonded")
+                            } else {
+                                @SuppressLint("MissingPermission")
+                                val initiated = device.createBond()
+                                result.success(if (initiated) "pairing_started" else "pairing_failed")
+                            }
+                        } catch (e: SecurityException) {
+                            result.error("PERMISSION_DENIED", e.localizedMessage ?: "Missing Bluetooth connect permission.", null)
+                        } catch (e: Exception) {
+                            result.error("PAIR_ERROR", e.localizedMessage ?: "Failed to pair device.", null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun requiredBluetoothPermissions(): List<String> {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            perms.add(Manifest.permission.BLUETOOTH_SCAN)
+            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        return perms
+    }
+
+    private fun registerBtReceiver() {
+        if (!btReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(BluetoothDevice.ACTION_FOUND)
+                addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+                addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(btReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(btReceiver, filter)
+            }
+            btReceiverRegistered = true
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == btPermissionRequestCode) {
+            val allGranted = grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            pendingPermissionResult?.success(allGranted)
+            pendingPermissionResult = null
+        }
+    }
+
+    override fun onDestroy() {
+        if (btReceiverRegistered) {
+            try {
+                unregisterReceiver(btReceiver)
+            } catch (_: Exception) {}
+            btReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 }

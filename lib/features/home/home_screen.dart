@@ -65,16 +65,6 @@ class HomeScreen extends StatelessWidget {
                 mainAxisSpacing: 12,
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 140),
                 children: [
-                  // Row 1: Left = Scanner, Right = Device Controls
-                  _buildToolCard(
-                    context: context,
-                    title: 'Scanner',
-                    subtitle: 'QR, Barcode, OCR',
-                    icon: Icons.qr_code_scanner,
-                    bgColor: AppColors.scannerBg,
-                    accentColor: AppColors.scannerAccent,
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ScannerScreen())),
-                  ),
                   _buildToolCard(
                     context: context,
                     title: 'Device Controls',
@@ -85,7 +75,7 @@ class HomeScreen extends StatelessWidget {
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DeviceControlsScreen())),
                   ),
 
-                  // Row 2: Left = File Manager, Right = Share & Actions
+                  // File Manager & Share & Actions
                   _buildToolCard(
                     context: context,
                     title: 'File Manager',
@@ -105,16 +95,7 @@ class HomeScreen extends StatelessWidget {
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShareActionsScreen())),
                   ),
 
-                  // Row 3: Left = Security, Right = Connectivity
-                  _buildToolCard(
-                    context: context,
-                    title: 'Security',
-                    subtitle: 'Biometrics, Permissions',
-                    icon: Icons.verified_user,
-                    bgColor: AppColors.securityBg,
-                    accentColor: AppColors.securityAccent,
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SecurityScreen())),
-                  ),
+                  // Connectivity
                   _buildToolCard(
                     context: context,
                     title: 'Connectivity',
@@ -123,26 +104,6 @@ class HomeScreen extends StatelessWidget {
                     bgColor: AppColors.connectBg,
                     accentColor: AppColors.connectAccent,
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConnectivityScreen())),
-                  ),
-
-                  // Row 4: Left = Utilities, Right = Media Tools
-                  _buildToolCard(
-                    context: context,
-                    title: 'Utilities',
-                    subtitle: 'Calculator, Timer, Converter',
-                    icon: Icons.calculate,
-                    bgColor: AppColors.utilBg,
-                    accentColor: AppColors.utilAccent,
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const UtilitiesScreen())),
-                  ),
-                  _buildToolCard(
-                    context: context,
-                    title: 'Media Tools',
-                    subtitle: 'Image, Video, Audio',
-                    icon: Icons.photo_library,
-                    bgColor: AppColors.mediaBg,
-                    accentColor: AppColors.mediaAccent,
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MediaToolsScreen())),
                   ),
 
                   // Row 5: Tab 9 = Device Sharing (Advanced File Transfer)

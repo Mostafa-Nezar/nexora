@@ -2,10 +2,9 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
-import '../scanner/scanner_screen.dart';
-import '../device_controls/device_controls_screen.dart';
 import '../smart_tools/smart_tools_screen.dart';
 import 'home_screen.dart';
+import 'hub_cards_page.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   final int initialIndex;
@@ -23,8 +22,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   final List<Widget> _pages = const [
     HomeScreen(),
     SmartToolsScreen(),
-    ScannerScreen(),
-    DeviceControlsScreen(),
+    ScannerMediaHubPage(),
+    UtilitiesSecurityHubPage(),
   ];
 
   final List<_NavItemData> _navItems = const [
@@ -41,12 +40,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     _NavItemData(
       icon: Icons.qr_code_scanner_outlined,
       activeIcon: Icons.qr_code_scanner_rounded,
-      label: 'Scanner',
+      label: 'Media',
     ),
     _NavItemData(
-      icon: Icons.devices_other_outlined,
-      activeIcon: Icons.devices_other_rounded,
-      label: 'Device',
+      icon: Icons.verified_user_outlined,
+      activeIcon: Icons.verified_user_rounded,
+      label: 'Security',
     ),
   ];
 

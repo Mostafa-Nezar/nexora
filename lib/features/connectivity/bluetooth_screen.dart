@@ -2,8 +2,23 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../../core/widgets/app_toast.dart';
+
+class _ClassicDevice {
+  final String name;
+  final String address;
+  final int rssi;
+  final bool bonded;
+
+  const _ClassicDevice({
+    required this.name,
+    required this.address,
+    required this.rssi,
+    required this.bonded,
+  });
+}
 
 class BluetoothScreen extends StatefulWidget {
   const BluetoothScreen({super.key});
@@ -13,12 +28,17 @@ class BluetoothScreen extends StatefulWidget {
 }
 
 class _BluetoothScreenState extends State<BluetoothScreen> {
+  static const _btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
+  static const _btEventChannel = EventChannel('com.mostafanazar.nexora/bluetooth_events');
+
   bool _isSupported = true;
   String? _unsupportedReason;
   BluetoothAdapterState _adapterState = BluetoothAdapterState.unknown;
   List<ScanResult> _scanResults = [];
+  List<_ClassicDevice> _classicDevices = [];
   List<BluetoothDevice> _systemDevices = [];
   bool _isScanning = false;
+  bool _isClassicScanning = false;
   BluetoothDevice? _connectedDevice;
   List<BluetoothService> _discoveredServices = [];
   bool _isConnecting = false;
@@ -26,6 +46,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
   StreamSubscription<BluetoothAdapterState>? _adapterSubscription;
   StreamSubscription<List<ScanResult>>? _scanSubscription;
   StreamSubscription<bool>? _isScanningSubscription;
+  StreamSubscription<dynamic>? _classicEventSubscription;
 
   @override
   void initState() {
@@ -105,6 +126,39 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
         }
       });
 
+      // Monitor Bluetooth Classic discovery & bonding events on Android
+      if (!kIsWeb && Platform.isAndroid) {
+        _classicEventSubscription = _btEventChannel.receiveBroadcastStream().listen((event) {
+          if (!mounted || event is! Map) return;
+          final eventType = event['event'];
+          if (eventType == 'device_found') {
+            final address = (event['address'] as String?) ?? '';
+            if (address.isEmpty) return;
+            final name = (event['name'] as String?) ?? '';
+            final rssi = (event['rssi'] as int?) ?? -100;
+            final bonded = (event['bonded'] as bool?) ?? false;
+            setState(() {
+              final idx = _classicDevices.indexWhere((d) => d.address == address);
+              final item = _ClassicDevice(name: name, address: address, rssi: rssi, bonded: bonded);
+              if (idx >= 0) {
+                _classicDevices[idx] = item;
+              } else {
+                _classicDevices.add(item);
+              }
+            });
+          } else if (eventType == 'discovery_finished') {
+            setState(() => _isClassicScanning = false);
+          } else if (eventType == 'bond_state_changed') {
+            final bondState = event['bondState'] as int?;
+            if (bondState == 12) {
+              // BluetoothDevice.BOND_BONDED == 12
+              _loadSystemDevices();
+              AppToast.success(context, 'Device paired successfully');
+            }
+          }
+        });
+      }
+
       _loadSystemDevices();
     } catch (e) {
       if (mounted) {
@@ -131,8 +185,32 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
       return;
     }
 
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final granted = await _btChannel.invokeMethod<bool>('requestPermissions') ?? false;
+        if (!granted) {
+          if (mounted) {
+            AppToast.error(context, 'Bluetooth & Location permissions are required to scan for nearby devices');
+          }
+          return;
+        }
+      } catch (_) {}
+    }
+
     try {
+      setState(() {
+        _classicDevices.clear();
+      });
       _loadSystemDevices();
+
+      if (!kIsWeb && Platform.isAndroid) {
+        _btChannel.invokeMethod('startClassicDiscovery').then((started) {
+          if (mounted && started == true) {
+            setState(() => _isClassicScanning = true);
+          }
+        }).catchError((_) {});
+      }
+
       await FlutterBluePlus.startScan(
         timeout: const Duration(seconds: 15),
         androidUsesFineLocation: true,
@@ -147,9 +225,35 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
   Future<void> _stopScan() async {
     try {
       await FlutterBluePlus.stopScan();
+      if (!kIsWeb && Platform.isAndroid) {
+        await _btChannel.invokeMethod('stopClassicDiscovery');
+        if (mounted) setState(() => _isClassicScanning = false);
+      }
     } catch (e) {
       if (mounted) {
         AppToast.error(context, 'Failed to stop scan: $e');
+      }
+    }
+  }
+
+  Future<void> _pairClassicDevice(_ClassicDevice device) async {
+    try {
+      if (_isScanning || _isClassicScanning) {
+        await _stopScan();
+      }
+      final res = await _btChannel.invokeMethod<String>('pairDevice', {'address': device.address});
+      if (!mounted) return;
+      if (res == 'already_bonded') {
+        AppToast.success(context, '${device.name.isNotEmpty ? device.name : device.address} is already paired');
+        _loadSystemDevices();
+      } else if (res == 'pairing_started') {
+        AppToast.success(context, 'Pairing request sent to ${device.name.isNotEmpty ? device.name : device.address}');
+      } else {
+        AppToast.error(context, 'Could not initiate pairing');
+      }
+    } catch (e) {
+      if (mounted) {
+        AppToast.error(context, 'Pairing failed: $e');
       }
     }
   }
@@ -215,12 +319,19 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
     _adapterSubscription?.cancel();
     _scanSubscription?.cancel();
     _isScanningSubscription?.cancel();
+    _classicEventSubscription?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final isBtOn = _adapterState == BluetoothAdapterState.on;
+    final scanning = _isScanning || _isClassicScanning;
+    final bleIds = _scanResults.map((r) => r.device.remoteId.str.toUpperCase()).toSet();
+    final uniqueClassic = _classicDevices
+        .where((d) => !bleIds.contains(d.address.toUpperCase()))
+        .toList();
+    final totalDiscovered = _scanResults.length + uniqueClassic.length;
 
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
@@ -234,10 +345,10 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
         actions: [
           if (isBtOn)
             IconButton(
-              icon: Icon(_isScanning ? Icons.stop_circle : Icons.refresh),
-              tooltip: _isScanning ? 'Stop Scan' : 'Scan Devices',
-              color: _isScanning ? Colors.redAccent : Colors.cyanAccent,
-              onPressed: _isScanning ? _stopScan : _startScan,
+              icon: Icon(scanning ? Icons.stop_circle : Icons.refresh),
+              tooltip: scanning ? 'Stop Scan' : 'Scan Devices',
+              color: scanning ? Colors.redAccent : Colors.cyanAccent,
+              onPressed: scanning ? _stopScan : _startScan,
             ),
         ],
       ),
@@ -264,21 +375,23 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
             const SizedBox(height: 16),
           ],
 
-          // Scanned BLE Devices
+          // Scanned BLE & Classic Devices
           _buildSectionHeader(
-            _isScanning
+            scanning
                 ? 'Scanning for Nearby Devices...'
-                : 'Discovered Nearby Devices (${_scanResults.length})',
+                : 'Discovered Nearby Devices ($totalDiscovered)',
             Icons.bluetooth_searching,
           ),
           const SizedBox(height: 8),
 
           if (!isBtOn)
             _buildWarningBox('Please enable Bluetooth above to scan for and connect to nearby devices.')
-          else if (_scanResults.isEmpty)
+          else if (totalDiscovered == 0)
             _buildEmptyState()
-          else
+          else ...[
             ..._scanResults.map((result) => _buildScanResultCard(result)),
+            ...uniqueClassic.map((device) => _buildClassicDeviceCard(device)),
+          ],
         ],
       ),
     );
@@ -690,6 +803,82 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
               text,
               style: const TextStyle(color: Colors.orangeAccent, fontSize: 13),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClassicDeviceCard(_ClassicDevice device) {
+    final name = device.name.isNotEmpty ? device.name : 'Unknown Classic Device';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0D1B2A),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.cyanAccent.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.bluetooth, color: Colors.cyanAccent, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.cyanAccent.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'Classic',
+                        style: TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${device.address}  •  RSSI: ${device.rssi} dBm',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => _pairClassicDevice(device),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.cyanAccent.withValues(alpha: 0.2),
+              foregroundColor: Colors.cyanAccent,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: Text(device.bonded ? 'Paired' : 'Pair'),
           ),
         ],
       ),

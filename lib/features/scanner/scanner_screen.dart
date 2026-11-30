@@ -1,9 +1,32 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/native_context_menu_wrapper.dart';
 
-class ScannerScreen extends StatelessWidget {
+class ScannerScreen extends StatefulWidget {
   const ScannerScreen({super.key});
+
+  @override
+  State<ScannerScreen> createState() => _ScannerScreenState();
+}
+
+class _ScannerScreenState extends State<ScannerScreen> {
+  String? _lastScannedValue;
+  String? _lastScannedFormat;
+
+  Future<void> _openLiveScanner() async {
+    final result = await Navigator.of(context).push<Map<String, String>>(
+      MaterialPageRoute(builder: (_) => const _LiveBarcodeScannerPage()),
+    );
+    if (result != null && mounted) {
+      setState(() {
+        _lastScannedValue = result['value'];
+        _lastScannedFormat = result['format'];
+      });
+      AppToast.success(context, 'Scanned: ${result['value']}');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -33,12 +56,7 @@ class ScannerScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 14),
                 ElevatedButton.icon(
-                  onPressed: () {
-                    AppToast.error(
-                      context,
-                      'Live camera scanning is not implemented yet.',
-                    );
-                  },
+                  onPressed: _openLiveScanner,
                   icon: const Icon(Icons.camera_alt, color: Colors.black),
                   label: const Text(
                     'Open QR / Barcode Scanner',
@@ -52,6 +70,55 @@ class ScannerScreen extends StatelessWidget {
                     minimumSize: const Size.fromHeight(45),
                   ),
                 ),
+                if (_lastScannedValue != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.black38,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Format: ${_lastScannedFormat ?? "Unknown"}',
+                                style: const TextStyle(
+                                  color: Color(0xFF10B981),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              SelectableText(
+                                _lastScannedValue!,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.copy, color: Colors.white70, size: 18),
+                          tooltip: 'Copy',
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: _lastScannedValue!));
+                            AppToast.success(context, 'Copied to clipboard');
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -133,6 +200,63 @@ class ScannerScreen extends StatelessWidget {
           const Divider(color: Colors.white12, height: 24),
           child,
         ],
+      ),
+    );
+  }
+}
+
+class _LiveBarcodeScannerPage extends StatefulWidget {
+  const _LiveBarcodeScannerPage();
+
+  @override
+  State<_LiveBarcodeScannerPage> createState() => _LiveBarcodeScannerPageState();
+}
+
+class _LiveBarcodeScannerPageState extends State<_LiveBarcodeScannerPage> {
+  final MobileScannerController _controller = MobileScannerController();
+  bool _handled = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: const Text('Scan QR / Barcode', style: TextStyle(color: Colors.white)),
+        backgroundColor: const Color(0xFF04201A),
+        iconTheme: const IconThemeData(color: Colors.white),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.flash_on, color: Colors.amberAccent),
+            onPressed: () => _controller.toggleTorch(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.cameraswitch, color: Colors.white),
+            onPressed: () => _controller.switchCamera(),
+          ),
+        ],
+      ),
+      body: MobileScanner(
+        controller: _controller,
+        onDetect: (capture) {
+          if (_handled) return;
+          for (final barcode in capture.barcodes) {
+            final value = barcode.rawValue;
+            if (value != null && value.isNotEmpty) {
+              _handled = true;
+              Navigator.of(context).pop(<String, String>{
+                'value': value,
+                'format': barcode.format.name,
+              });
+              break;
+            }
+          }
+        },
       ),
     );
   }
