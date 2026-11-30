@@ -85,7 +85,7 @@ flutter:
 
   assets:
     - assets/nexora.png
-    - assets/nexora4.png
+    - assets/nexora6.png
 
 flutter_launcher_icons:
   android: true
@@ -102,7 +102,7 @@ flutter_native_splash:
   image_dark: "assets/nexora.png"
   android_12:
     color: "#030712"
-    image: "assets/nexora4.png"
+    image: "assets/nexora6.png"
     icon_background_color: "#010705"
   fullscreen: true
   android: true
