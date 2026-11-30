@@ -312,14 +312,19 @@ class MainActivity : FlutterFragmentActivity() {
                             return@setMethodCallHandler
                         }
                         try {
+                            val shareDir = File(cacheDir, "bt_share").apply { mkdirs() }
                             val uris = ArrayList<android.net.Uri>()
                             for (p in paths) {
                                 val f = File(p)
                                 if (f.exists()) {
+                                    val staged = File(shareDir, f.name)
+                                    if (f.canonicalPath != staged.canonicalPath) {
+                                        f.copyTo(staged, overwrite = true)
+                                    }
                                     val uri = androidx.core.content.FileProvider.getUriForFile(
                                         this,
-                                        "$packageName.flutter.share_provider",
-                                        f
+                                        "$packageName.fileprovider",
+                                        staged
                                     )
                                     uris.add(uri)
                                 }

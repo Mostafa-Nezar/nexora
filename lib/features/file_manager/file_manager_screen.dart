@@ -34,6 +34,82 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       duration: const Duration(milliseconds: 400),
     );
     _animController.forward();
+    _loadSavedFiles();
+  }
+
+  Future<File> _getIndexFile() async {
+    final appDocDir = await getApplicationDocumentsDirectory();
+    return File('${appDocDir.path}/nexora_file_manager_index.json');
+  }
+
+  Future<void> _saveFilesIndex() async {
+    try {
+      final indexFile = await _getIndexFile();
+      final paths = _pickedFiles
+          .map((f) => f.path)
+          .whereType<String>()
+          .toSet()
+          .toList();
+      await indexFile.writeAsString(jsonEncode(paths));
+    } catch (_) {
+      // Ignore index write errors
+    }
+  }
+
+  Future<void> _loadSavedFiles() async {
+    setState(() => _isLoading = true);
+    try {
+      final seenPaths = <String>{};
+      final loaded = <PlatformFile>[];
+
+      Future<void> addIfValid(String path) async {
+        if (seenPaths.contains(path)) return;
+        final f = File(path);
+        if (await f.exists()) {
+          seenPaths.add(path);
+          final size = await f.length();
+          final name = path.split(Platform.pathSeparator).last.split('/').last;
+          loaded.add(PlatformFile(name: name, path: path, size: size));
+        }
+      }
+
+      // 1. Load from persisted index
+      final indexFile = await _getIndexFile();
+      if (await indexFile.exists()) {
+        final raw = await indexFile.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is String) {
+              await addIfValid(item);
+            }
+          }
+        }
+      }
+
+      // 2. Scan target nexora directory for any files created/stored there
+      try {
+        final targetDir = await _getTargetDirectory();
+        if (await targetDir.exists()) {
+          await for (final entity in targetDir.list()) {
+            if (entity is File) {
+              await addIfValid(entity.path);
+            }
+          }
+        }
+      } catch (_) {}
+
+      if (mounted) {
+        setState(() {
+          _pickedFiles = loaded;
+        });
+        await _saveFilesIndex();
+      }
+    } catch (_) {
+      // Ignore load errors
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   @override
@@ -48,7 +124,16 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       final result = await FilePicker.platform.pickFiles(allowMultiple: multiple);
       if (!mounted) return;
       if (result != null && result.files.isNotEmpty) {
-        setState(() => _pickedFiles = result.files);
+        setState(() {
+          final existingPaths = _pickedFiles.map((f) => f.path).toSet();
+          for (final f in result.files) {
+            if (f.path == null || !existingPaths.contains(f.path)) {
+              _pickedFiles.insert(0, f);
+              if (f.path != null) existingPaths.add(f.path);
+            }
+          }
+        });
+        await _saveFilesIndex();
         final count = result.files.length;
         AppToast.success(context, count == 1
             ? 'Selected: ${result.files.first.name}'
@@ -227,6 +312,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
         setState(() {
           _pickedFiles.insert(0, platformFile);
         });
+        await _saveFilesIndex();
         AppToast.success(context, 'Created: $fileName');
       }
     } catch (e) {
@@ -249,9 +335,110 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       if (mounted) AppToast.error(context, 'Selected files have no local path.');
       return;
     }
+    const btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
     try {
-      const btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
-      await btChannel.invokeMethod('shareViaBluetooth', {'paths': paths});
+      await btChannel.invokeMethod('requestBluetoothPermissions');
+      final rawDevices = await btChannel.invokeMethod<List<dynamic>>('getPairedDevices');
+      final devices = (rawDevices ?? [])
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+
+      if (!mounted) return;
+
+      final selectedAddress = await showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: const Color(0xFF0F172A),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.bluetooth_rounded, color: Colors.cyanAccent),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Select Bluetooth Device',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white54),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (devices.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'No paired Bluetooth devices found. Pair a device in settings or use system Bluetooth below.',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: devices.length,
+                      separatorBuilder: (_, __) => Divider(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        height: 1,
+                      ),
+                      itemBuilder: (_, i) {
+                        final d = devices[i];
+                        final name = (d['name'] ?? 'Unknown Device').toString();
+                        final addr = (d['address'] ?? '').toString();
+                        return ListTile(
+                          leading: const Icon(Icons.devices_rounded, color: Colors.cyanAccent),
+                          title: Text(name, style: const TextStyle(color: Colors.white)),
+                          subtitle: Text(addr, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                          trailing: const Icon(Icons.send_rounded, color: Colors.cyanAccent, size: 18),
+                          onTap: () => Navigator.pop(ctx, addr),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.pop(ctx, '__system__'),
+                    icon: const Icon(Icons.bluetooth_searching_rounded, color: Colors.cyanAccent),
+                    label: const Text(
+                      'Open Bluetooth Share',
+                      style: TextStyle(color: Colors.cyanAccent),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.4)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      if (selectedAddress == null) return;
+      await btChannel.invokeMethod('shareViaBluetooth', {
+        'paths': paths,
+        if (selectedAddress != '__system__') 'address': selectedAddress,
+      });
     } catch (e) {
       if (mounted) {
         AppToast.error(context, 'Bluetooth share failed: $e');
@@ -261,6 +448,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
 
   void _removeFile(PlatformFile file) {
     setState(() => _pickedFiles.remove(file));
+    _saveFilesIndex();
     HapticFeedback.selectionClick();
   }
 
@@ -372,6 +560,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                     ? null
                     : () {
                         setState(() => _pickedFiles = []);
+                        _saveFilesIndex();
                         HapticFeedback.heavyImpact();
                       },
               ),
@@ -935,6 +1124,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
               size: newSize,
             );
           });
+          await _saveFilesIndex();
           AppToast.success(context, 'Saved ${file.name}');
         }
       } catch (e) {
@@ -1051,6 +1241,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
             size: size,
           );
         });
+        await _saveFilesIndex();
         AppToast.success(context, 'Renamed to $newName');
       }
     } catch (e) {
@@ -1077,6 +1268,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
             PlatformFile(name: copyName, path: dest.path, size: size),
           );
         });
+        await _saveFilesIndex();
         AppToast.success(context, 'Duplicated: $copyName');
       }
     } catch (e) {
@@ -1118,6 +1310,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       if (await f.exists()) await f.delete();
       if (mounted) {
         setState(() => _pickedFiles.removeAt(index));
+        await _saveFilesIndex();
         AppToast.success(context, 'Deleted ${file.name}');
       }
     } catch (e) {
