@@ -19,41 +19,49 @@ class DeviceSharingService extends ChangeNotifier {
   static const int tcpTransferPort = 52140;
   static const String protocolMagic = 'TOOLS_SHARE_V1';
 
-  // Identity
+  // ── Identity ──────────────────────────────────────────────
   String deviceId = '';
   String deviceName = 'My Device';
   DevicePlatformType devicePlatform = DevicePlatformType.unknown;
   String currentPin = '1234';
   String currentLocalIp = '127.0.0.1';
 
-  // Network Sockets
+  // ── Network ───────────────────────────────────────────────
   RawDatagramSocket? _discoverySocket;
   ServerSocket? _serverSocket;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
+  Timer? _scanTimer; // one-shot scan timer
 
-  // State
+  // ── State ─────────────────────────────────────────────────
   bool isBroadcasting = false;
   bool isServerRunning = false;
+
+  /// True while an active UDP scan sweep is in progress (UI shows animation)
+  bool isScanning = false;
+
+  String _networkError = '';
+  String get networkError => _networkError;
+
   final Map<String, DiscoveredDevice> _discoveredDevices = {};
-  List<DiscoveredDevice> get nearbyDevices =>
-      _discoveredDevices.values.toList();
+  List<DiscoveredDevice> get nearbyDevices => _discoveredDevices.values.toList();
 
   final List<TransferItem> _transfers = [];
   List<TransferItem> get transfers => List.unmodifiable(_transfers);
 
-  // Incoming transfer requests awaiting user approval
+  // ── Streams ───────────────────────────────────────────────
   final StreamController<IncomingTransferPrompt> _incomingTransferController =
       StreamController<IncomingTransferPrompt>.broadcast();
   Stream<IncomingTransferPrompt> get incomingTransfers =>
       _incomingTransferController.stream;
+
   final StreamController<String> _errorController =
       StreamController<String>.broadcast();
   Stream<String> get errors => _errorController.stream;
 
   void _reportError(String action, Object error) {
     final message = '$action: $error';
-    debugPrint(message);
+    debugPrint('[DeviceSharing] $message');
     _errorController.add(message);
   }
 
@@ -61,12 +69,15 @@ class DeviceSharingService extends ChangeNotifier {
   final Map<String, Socket> _activeTransferSockets = {};
   final Set<String> _pausedTransferIds = {};
 
+  // ─────────────────────────────────────────────────────────
+  // Initialise
+  // ─────────────────────────────────────────────────────────
   Future<void> initialize() async {
     _generateRandomPin();
     await _resolveDeviceInfo();
     await _detectLocalIp();
     await startReceiverServer();
-    startDiscovery();
+    await startDiscovery();
   }
 
   void _generateRandomPin() {
@@ -88,8 +99,7 @@ class DeviceSharingService extends ChangeNotifier {
         devicePlatform = DevicePlatformType.ios;
         final info = await deviceInfo.iosInfo;
         deviceName = info.name.isNotEmpty ? info.name : 'iPhone';
-        deviceId =
-            info.identifierForVendor ??
+        deviceId = info.identifierForVendor ??
             'ios_${DateTime.now().millisecondsSinceEpoch}';
       } else if (Platform.isWindows) {
         devicePlatform = DevicePlatformType.windows;
@@ -102,8 +112,8 @@ class DeviceSharingService extends ChangeNotifier {
         devicePlatform = DevicePlatformType.macos;
         final info = await deviceInfo.macOsInfo;
         deviceName = info.computerName;
-        deviceId =
-            info.systemGUID ?? 'mac_${DateTime.now().millisecondsSinceEpoch}';
+        deviceId = info.systemGUID ??
+            'mac_${DateTime.now().millisecondsSinceEpoch}';
       } else {
         devicePlatform = DevicePlatformType.unknown;
         deviceName = 'Tools Device';
@@ -131,16 +141,19 @@ class DeviceSharingService extends ChangeNotifier {
           }
         }
       }
+      _networkError = 'No active Wi-Fi / LAN found. Connect to a network first.';
+      notifyListeners();
     } catch (e) {
       _reportError('Could not detect the local IP address', e);
     }
   }
 
-  // ----------------------------------------------------
-  // Discovery: High-Speed UDP Broadcast & Multicast
-  // ----------------------------------------------------
+  // ─────────────────────────────────────────────────────────
+  // Discovery – UDP broadcast
+  // ─────────────────────────────────────────────────────────
   Future<void> startDiscovery() async {
     if (isBroadcasting) return;
+    _networkError = '';
     try {
       _discoverySocket = await RawDatagramSocket.bind(
         InternetAddress.anyIPv4,
@@ -154,38 +167,59 @@ class DeviceSharingService extends ChangeNotifier {
       _discoverySocket?.listen((RawSocketEvent event) {
         if (event == RawSocketEvent.read) {
           final datagram = _discoverySocket?.receive();
-          if (datagram != null) {
-            _handleDiscoveryPacket(datagram);
-          }
+          if (datagram != null) _handleDiscoveryPacket(datagram);
         }
+      }, onError: (e) {
+        _reportError('Discovery socket error', e);
       });
 
       isBroadcasting = true;
 
-      // Broadcast beacon periodically (every 1.5 seconds)
+      // Periodic beacon every 1.5 s
       _beaconTimer?.cancel();
-      _beaconTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+      _beaconTimer =
+          Timer.periodic(const Duration(milliseconds: 1500), (_) {
         broadcastBeacon();
       });
 
-      // Periodic cleanup of stale devices (> 6 seconds without beacon)
+      // Stale-device cleanup every 3 s (remove after 7 s silence)
       _cleanupTimer?.cancel();
       _cleanupTimer = Timer.periodic(const Duration(seconds: 3), (_) {
         final now = DateTime.now();
-        final initialLen = _discoveredDevices.length;
+        final before = _discoveredDevices.length;
         _discoveredDevices.removeWhere(
-          (id, dev) => now.difference(dev.lastSeen).inSeconds > 6,
+          (_, dev) => now.difference(dev.lastSeen).inSeconds > 7,
         );
-        if (_discoveredDevices.length != initialLen) {
-          notifyListeners();
-        }
+        if (_discoveredDevices.length != before) notifyListeners();
       });
 
-      broadcastBeacon();
+      // Fire an immediate active scan sweep
+      triggerScan();
       notifyListeners();
     } catch (e) {
+      _networkError =
+          'Could not open discovery socket. Check network permissions.';
       _reportError('Device discovery failed', e);
+      notifyListeners();
     }
+  }
+
+  /// Sends a burst of beacons and sets [isScanning] for 3 seconds so the UI
+  /// can show an animation.
+  void triggerScan() {
+    isScanning = true;
+    notifyListeners();
+
+    // Send 3 beacons in quick succession (burst)
+    for (int i = 0; i < 3; i++) {
+      Future.delayed(Duration(milliseconds: i * 300), broadcastBeacon);
+    }
+
+    _scanTimer?.cancel();
+    _scanTimer = Timer(const Duration(seconds: 3), () {
+      isScanning = false;
+      notifyListeners();
+    });
   }
 
   void broadcastBeacon() {
@@ -219,7 +253,7 @@ class DeviceSharingService extends ChangeNotifier {
       if (json['magic'] != protocolMagic) return;
 
       final senderId = json['id'] as String?;
-      if (senderId == null || senderId == deviceId) return; // Ignore own beacon
+      if (senderId == null || senderId == deviceId) return;
 
       final remoteDevice = DiscoveredDevice.fromJson(
         json,
@@ -233,16 +267,18 @@ class DeviceSharingService extends ChangeNotifier {
   void stopDiscovery() {
     _beaconTimer?.cancel();
     _cleanupTimer?.cancel();
+    _scanTimer?.cancel();
     _discoverySocket?.close();
     _discoverySocket = null;
     isBroadcasting = false;
+    isScanning = false;
     _discoveredDevices.clear();
     notifyListeners();
   }
 
-  // ----------------------------------------------------
-  // High-Speed Local TCP Server for File Reception
-  // ----------------------------------------------------
+  // ─────────────────────────────────────────────────────────
+  // TCP server – file reception
+  // ─────────────────────────────────────────────────────────
   Future<void> startReceiverServer() async {
     if (isServerRunning) return;
     try {
@@ -253,9 +289,7 @@ class DeviceSharingService extends ChangeNotifier {
       isServerRunning = true;
       _serverSocket?.listen(
         _handleIncomingConnection,
-        onError: (e) {
-          _reportError('File receiver failed', e);
-        },
+        onError: (e) => _reportError('File receiver socket error', e),
       );
       notifyListeners();
     } catch (e) {
@@ -268,170 +302,174 @@ class DeviceSharingService extends ChangeNotifier {
     bool headerReceived = false;
     Map<String, dynamic>? metadata;
     IOSink? fileSink;
-    File? tempFile;
     int expectedFileSize = 0;
     int receivedBytes = 0;
     TransferItem? transferItem;
     DateTime lastSpeedCheck = DateTime.now();
     int lastCheckBytes = 0;
+
+    // Build SHA-256 incrementally
     Digest? calculatedDigest;
     final shaSink = sha256.startChunkedConversion(
       ChunkedConversionSink<Digest>.withCallback((accumulated) {
-        if (accumulated.isNotEmpty) {
-          calculatedDigest = accumulated.single;
-        }
+        if (accumulated.isNotEmpty) calculatedDigest = accumulated.single;
       }),
     );
 
+    bool approved = false; // tracks whether user accepted
+
     socket.listen(
       (chunk) async {
+        // ── Phase 1: accumulate until we have the JSON header ──
         if (!headerReceived) {
           buffer.addAll(chunk);
-          final nullTerminator = buffer.indexOf(
-            0,
-          ); // 0 byte terminates JSON header
-          if (nullTerminator != -1) {
-            headerReceived = true;
-            final headerBytes = buffer.sublist(0, nullTerminator);
-            final remainingPayload = buffer.sublist(nullTerminator + 1);
-            buffer.clear();
+          final nullIdx = buffer.indexOf(0);
+          if (nullIdx == -1) return; // header not complete yet
 
-            try {
-              final headerJson = utf8.decode(headerBytes);
-              metadata = jsonDecode(headerJson) as Map<String, dynamic>;
+          headerReceived = true;
+          final headerBytes = buffer.sublist(0, nullIdx);
+          final leftover = buffer.sublist(nullIdx + 1);
+          buffer.clear();
 
-              final transferId = metadata!['transferId'] as String;
-              final fileName = metadata!['fileName'] as String;
-              expectedFileSize = (metadata!['fileSize'] as num).toInt();
-              final remoteDevName =
-                  metadata!['senderName'] as String? ?? 'Remote Device';
-              final providedPin = metadata!['pin'] as String? ?? '';
-              final expectedSha = metadata!['checksum'] as String? ?? '';
+          try {
+            metadata =
+                jsonDecode(utf8.decode(headerBytes)) as Map<String, dynamic>;
 
-              // Create Transfer Item
-              transferItem = TransferItem(
-                id: transferId,
-                fileName: fileName,
-                fileSize: expectedFileSize,
-                direction: TransferDirection.receive,
-                remoteDeviceName: remoteDevName,
-                status: TransferStatus.connecting,
-                checksumSha256: expectedSha,
-              );
-              _transfers.insert(0, transferItem!);
-              _activeTransferSockets[transferId] = socket;
+            final transferId = metadata!['transferId'] as String;
+            final fileName = metadata!['fileName'] as String;
+            expectedFileSize = (metadata!['fileSize'] as num).toInt();
+            final remoteDevName =
+                metadata!['senderName'] as String? ?? 'Remote Device';
+            final providedPin = metadata!['pin'] as String? ?? '';
+            final expectedSha = metadata!['checksum'] as String? ?? '';
+
+            transferItem = TransferItem(
+              id: transferId,
+              fileName: fileName,
+              fileSize: expectedFileSize,
+              direction: TransferDirection.receive,
+              remoteDeviceName: remoteDevName,
+              status: TransferStatus.connecting,
+              checksumSha256: expectedSha,
+            );
+            _transfers.insert(0, transferItem!);
+            _activeTransferSockets[transferId] = socket;
+            notifyListeners();
+
+            // Ask user (or auto-accept if PIN matches)
+            final prompt = IncomingTransferPrompt(
+              transferId: transferId,
+              senderName: remoteDevName,
+              fileName: fileName,
+              fileSize: expectedFileSize,
+              pin: providedPin,
+              pinMatches: providedPin == currentPin,
+            );
+
+            final accepted = await _askForApproval(prompt);
+            approved = accepted;
+
+            if (!accepted) {
+              socket.write(jsonEncode({'status': 'REJECTED'}) + '\n');
+              await socket.flush();
+              transferItem!.status = TransferStatus.rejected;
+              transferItem!.errorMessage = 'Rejected by recipient';
               notifyListeners();
-
-              // Prompt User for approval or check PIN
-              final prompt = IncomingTransferPrompt(
-                transferId: transferId,
-                senderName: remoteDevName,
-                fileName: fileName,
-                fileSize: expectedFileSize,
-                pin: providedPin,
-              );
-
-              // If pin matches current device pin or user accepts
-              final accepted = await _askForApproval(prompt);
-              if (!accepted) {
-                socket.write(jsonEncode({'status': 'REJECTED'}) + '\n');
-                transferItem!.status = TransferStatus.rejected;
-                transferItem!.errorMessage = 'Rejected by recipient';
-                notifyListeners();
-                await socket.close();
-                return;
-              }
-
-              // Ready to receive - Prepare file
-              final saveDir = await _getDownloadDirectory();
-              final safeFileName = _getUniqueFileName(saveDir.path, fileName);
-              tempFile = File(p.join(saveDir.path, safeFileName));
-              fileSink = tempFile!.openWrite();
-
-              // Send ACCEPTED response to sender
-              socket.write(jsonEncode({'status': 'ACCEPTED'}) + '\n');
-              transferItem!.status = TransferStatus.transferring;
-              notifyListeners();
-
-              // Feed leftover bytes if any
-              if (remainingPayload.isNotEmpty) {
-                receivedBytes += remainingPayload.length;
-                shaSink.add(remainingPayload);
-                fileSink!.add(remainingPayload);
-                transferItem!.transferredBytes = receivedBytes;
-              }
-            } catch (err) {
-              if (transferItem != null) {
-                transferItem!.status = TransferStatus.failed;
-                transferItem!.errorMessage = err.toString();
-                notifyListeners();
-              } else {
-                _reportError('Incoming transfer failed', err);
-              }
-              socket.write(
-                jsonEncode({'status': 'ERROR', 'msg': err.toString()}) + '\n',
-              );
               await socket.close();
+              return;
             }
-          }
-        } else {
-          // Streaming high speed payload chunks
-          if (_pausedTransferIds.contains(transferItem?.id)) {
-            // transfer paused
-            return;
-          }
 
-          receivedBytes += chunk.length;
-          shaSink.add(chunk);
-          fileSink?.add(chunk);
+            // Prepare destination file
+            final saveDir = await _getDownloadDirectory();
+            final safeFileName = _getUniqueFileName(saveDir.path, fileName);
+            final destFile = File(p.join(saveDir.path, safeFileName));
+            fileSink = destFile.openWrite();
+            transferItem!.savedPath = destFile.path;
 
-          if (transferItem != null) {
-            transferItem!.transferredBytes = receivedBytes;
+            socket.write(jsonEncode({'status': 'ACCEPTED'}) + '\n');
+            await socket.flush();
+            transferItem!.status = TransferStatus.transferring;
+            notifyListeners();
 
-            // Speed calculation every 400ms
-            final now = DateTime.now();
-            final elapsedMs = now.difference(lastSpeedCheck).inMilliseconds;
-            if (elapsedMs >= 400) {
-              final bytesInInterval = receivedBytes - lastCheckBytes;
-              transferItem!.speedBytesPerSec =
-                  (bytesInInterval / elapsedMs) * 1000;
-              lastSpeedCheck = now;
-              lastCheckBytes = receivedBytes;
+            // Feed leftover bytes already in buffer
+            if (leftover.isNotEmpty) {
+              receivedBytes += leftover.length;
+              shaSink.add(leftover);
+              fileSink!.add(leftover);
+              transferItem!.transferredBytes = receivedBytes;
               notifyListeners();
             }
-
-            if (receivedBytes >= expectedFileSize) {
-              await fileSink?.flush();
-              await fileSink?.close();
-              shaSink.close();
-
-              final calculatedSha = calculatedDigest?.toString() ?? '';
-              final expectedSha = metadata?['checksum'] as String? ?? '';
-
-              bool integrityVerified = true;
-              if (expectedSha.isNotEmpty && calculatedSha != expectedSha) {
-                integrityVerified = false;
-              }
-
-              transferItem!.status = integrityVerified
-                  ? TransferStatus.completed
-                  : TransferStatus.failed;
-              if (!integrityVerified) {
-                transferItem!.errorMessage =
-                    'Checksum integrity verification failed!';
-              }
-              transferItem!.speedBytesPerSec = 0;
+          } catch (err) {
+            if (transferItem != null) {
+              transferItem!.status = TransferStatus.failed;
+              transferItem!.errorMessage = err.toString();
               notifyListeners();
-
-              socket.write(
-                jsonEncode({
-                      'status': integrityVerified ? 'SUCCESS' : 'FAILED',
-                      'checksum': calculatedSha,
-                    }) +
-                    '\n',
-              );
-              await socket.close();
+            } else {
+              _reportError('Incoming transfer failed', err);
             }
+            socket.write(
+              jsonEncode({'status': 'ERROR', 'msg': err.toString()}) + '\n',
+            );
+            await socket.flush();
+            await socket.close();
+          }
+          return;
+        }
+
+        // ── Phase 2: stream file payload ──────────────────────
+        if (!approved) return; // shouldn't happen but guard anyway
+
+        if (_pausedTransferIds.contains(transferItem?.id)) return;
+
+        receivedBytes += chunk.length;
+        shaSink.add(chunk);
+        fileSink?.add(chunk);
+
+        if (transferItem != null) {
+          transferItem!.transferredBytes = receivedBytes;
+
+          final now = DateTime.now();
+          final elapsedMs = now.difference(lastSpeedCheck).inMilliseconds;
+          if (elapsedMs >= 400) {
+            final bytesInInterval = receivedBytes - lastCheckBytes;
+            transferItem!.speedBytesPerSec =
+                (bytesInInterval / elapsedMs) * 1000;
+            lastSpeedCheck = now;
+            lastCheckBytes = receivedBytes;
+            notifyListeners();
+          }
+
+          if (receivedBytes >= expectedFileSize) {
+            await fileSink?.flush();
+            await fileSink?.close();
+            shaSink.close();
+
+            final calculatedSha = calculatedDigest?.toString() ?? '';
+            final expectedSha =
+                metadata?['checksum'] as String? ?? '';
+
+            final integrityOk = expectedSha.isEmpty ||
+                calculatedSha == expectedSha;
+
+            transferItem!.status = integrityOk
+                ? TransferStatus.completed
+                : TransferStatus.failed;
+            if (!integrityOk) {
+              transferItem!.errorMessage =
+                  'Checksum verification failed — file may be corrupted.';
+            }
+            transferItem!.speedBytesPerSec = 0;
+            notifyListeners();
+
+            socket.write(
+              jsonEncode({
+                    'status': integrityOk ? 'SUCCESS' : 'FAILED',
+                    'checksum': calculatedSha,
+                  }) +
+                  '\n',
+            );
+            await socket.flush();
+            await socket.close();
           }
         }
       },
@@ -461,16 +499,16 @@ class DeviceSharingService extends ChangeNotifier {
     final completer = Completer<bool>();
     prompt.completer = completer;
     _incomingTransferController.add(prompt);
-    // Timeout auto reject after 30 seconds
+    // Auto-reject after 30 s
     Timer(const Duration(seconds: 30), () {
       if (!completer.isCompleted) completer.complete(false);
     });
     return completer.future;
   }
 
-  // ----------------------------------------------------
-  // Sender Client: High-Speed Streaming Sender
-  // ----------------------------------------------------
+  // ─────────────────────────────────────────────────────────
+  // Sender – high-speed TCP streaming
+  // ─────────────────────────────────────────────────────────
   Future<void> sendFiles({
     required DiscoveredDevice targetDevice,
     required List<File> files,
@@ -493,11 +531,10 @@ class DeviceSharingService extends ChangeNotifier {
     final fileName = p.basename(file.path);
     final fileSize = await file.length();
     final transferId =
-        'tx_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(1000)}';
+        'tx_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
 
-    // Compute checksum (SHA-256) streaming for integrity
-    final fileBytesForSha = file.openRead();
-    final sha = await sha256.bind(fileBytesForSha).first;
+    // Compute SHA-256 upfront for integrity verification
+    final sha = await sha256.bind(file.openRead()).first;
     final checksum = sha.toString();
 
     final item = TransferItem(
@@ -523,7 +560,7 @@ class DeviceSharingService extends ChangeNotifier {
       );
       _activeTransferSockets[transferId] = socket;
 
-      // Send JSON Header followed by 0-byte delimiter
+      // ── Send JSON header + null-byte delimiter ──
       final header = {
         'magic': protocolMagic,
         'transferId': transferId,
@@ -531,48 +568,50 @@ class DeviceSharingService extends ChangeNotifier {
         'fileSize': fileSize,
         'senderName': deviceName,
         'checksum': checksum,
-        'pin': pin ?? currentPin,
+        'pin': pin ?? targetDevice.pin,
       };
+      socket.add(utf8.encode(jsonEncode(header)));
+      socket.add([0]);
+      await socket.flush();
 
-      final headerBytes = utf8.encode(jsonEncode(header));
-      socket.add(headerBytes);
-      socket.add([0]); // Delimiter
+      // ── Wait for receiver acceptance ──────────────────────
+      item.status = TransferStatus.connecting;
+      notifyListeners();
 
-      // Wait for Receiver acceptance
       final responseCompleter = Completer<bool>();
-      StringBuffer lineBuffer = StringBuffer();
+      final lineBuffer = StringBuffer();
 
-      late StreamSubscription sub;
-      sub = socket.listen(
+      late StreamSubscription<List<int>> responseSub;
+      responseSub = socket.listen(
         (data) {
-          final text = utf8.decode(data);
-          lineBuffer.write(text);
-          if (lineBuffer.toString().contains('\n')) {
-            final line = lineBuffer.toString().split('\n').first;
+          lineBuffer.write(utf8.decode(data, allowMalformed: true));
+          final raw = lineBuffer.toString();
+          if (raw.contains('\n')) {
+            final line = raw.split('\n').first.trim();
             try {
-              final json = jsonDecode(line) as Map<String, dynamic>;
-              if (json['status'] == 'ACCEPTED') {
-                if (!responseCompleter.isCompleted)
+              final resp = jsonDecode(line) as Map<String, dynamic>;
+              if (!responseCompleter.isCompleted) {
+                if (resp['status'] == 'ACCEPTED') {
                   responseCompleter.complete(true);
-              } else {
-                item.errorMessage =
-                    json['msg'] ?? 'Recipient rejected transfer';
-                if (!responseCompleter.isCompleted)
+                } else {
+                  item.errorMessage =
+                      resp['msg'] ?? 'Recipient rejected the transfer';
                   responseCompleter.complete(false);
+                }
               }
-            } catch (error) {
-              item.errorMessage = 'Invalid response from recipient: $error';
-              if (!responseCompleter.isCompleted)
+            } catch (_) {
+              if (!responseCompleter.isCompleted) {
+                item.errorMessage = 'Invalid response from recipient';
                 responseCompleter.complete(false);
+              }
             }
           }
         },
-        onError: (Object error, StackTrace stackTrace) {
-          item.errorMessage = 'Could not receive recipient response: $error';
-          if (!responseCompleter.isCompleted) {
-            responseCompleter.complete(false);
-          }
+        onError: (Object err) {
+          item.errorMessage = 'Connection error: $err';
+          if (!responseCompleter.isCompleted) responseCompleter.complete(false);
         },
+        cancelOnError: true,
       );
 
       final accepted = await responseCompleter.future.timeout(
@@ -583,7 +622,8 @@ class DeviceSharingService extends ChangeNotifier {
         },
       );
 
-      await sub.cancel();
+      // Cancel the response listener so it doesn't interfere with sending
+      await responseSub.cancel();
 
       if (!accepted) {
         item.status = item.errorMessage != null
@@ -594,24 +634,23 @@ class DeviceSharingService extends ChangeNotifier {
         return;
       }
 
-      // Receiver accepted: Start high-speed streaming
+      // ── Stream the file ───────────────────────────────────
       item.status = TransferStatus.transferring;
       notifyListeners();
 
-      final stream = file.openRead();
       int bytesSent = 0;
       DateTime lastSpeedCheck = DateTime.now();
       int lastCheckBytes = 0;
 
-      await for (final chunk in stream) {
-        // Handle Pause
+      await for (final chunk in file.openRead()) {
+        // Handle pause
         while (_pausedTransferIds.contains(transferId)) {
-          await Future.delayed(const Duration(milliseconds: 300));
+          await Future.delayed(const Duration(milliseconds: 200));
           if (item.status == TransferStatus.cancelled) break;
         }
-
         if (item.status == TransferStatus.cancelled) {
-          await socket.close();
+          socket.destroy();
+          _activeTransferSockets.remove(transferId);
           return;
         }
 
@@ -642,37 +681,39 @@ class DeviceSharingService extends ChangeNotifier {
       item.speedBytesPerSec = 0;
       notifyListeners();
       socket?.destroy();
+    } finally {
+      _activeTransferSockets.remove(transferId);
     }
   }
 
+  // ─────────────────────────────────────────────────────────
+  // Transfer controls
+  // ─────────────────────────────────────────────────────────
   void pauseTransfer(String id) {
     _pausedTransferIds.add(id);
-    final item = _transfers.firstWhere(
-      (e) => e.id == id,
-      orElse: () => _transfers.first,
-    );
-    item.status = TransferStatus.paused;
-    item.speedBytesPerSec = 0;
-    notifyListeners();
+    final item = _transfers.firstWhereOrNull((e) => e.id == id);
+    if (item != null) {
+      item.status = TransferStatus.paused;
+      item.speedBytesPerSec = 0;
+      notifyListeners();
+    }
   }
 
   void resumeTransfer(String id) {
     _pausedTransferIds.remove(id);
-    final item = _transfers.firstWhere(
-      (e) => e.id == id,
-      orElse: () => _transfers.first,
-    );
-    item.status = TransferStatus.transferring;
-    notifyListeners();
+    final item = _transfers.firstWhereOrNull((e) => e.id == id);
+    if (item != null) {
+      item.status = TransferStatus.transferring;
+      notifyListeners();
+    }
   }
 
   void cancelTransfer(String id) {
     _pausedTransferIds.remove(id);
-    final item = _transfers.firstWhere(
-      (e) => e.id == id,
-      orElse: () => _transfers.first,
-    );
-    item.status = TransferStatus.cancelled;
+    final item = _transfers.firstWhereOrNull((e) => e.id == id);
+    if (item != null) {
+      item.status = TransferStatus.cancelled;
+    }
     _activeTransferSockets[id]?.destroy();
     _activeTransferSockets.remove(id);
     notifyListeners();
@@ -689,6 +730,9 @@ class DeviceSharingService extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ─────────────────────────────────────────────────────────
+  // Helpers
+  // ─────────────────────────────────────────────────────────
   Future<Directory> _getDownloadDirectory() async {
     Directory? dir;
     if (Platform.isAndroid) {
@@ -703,20 +747,17 @@ class DeviceSharingService extends ChangeNotifier {
     } else {
       dir = await getApplicationDocumentsDirectory();
       final toolsDir = Directory(p.join(dir.path, 'ReceivedFiles'));
-      if (!await toolsDir.exists()) {
-        await toolsDir.create(recursive: true);
-      }
+      if (!await toolsDir.exists()) await toolsDir.create(recursive: true);
       dir = toolsDir;
     }
     return dir!;
   }
 
   String _getUniqueFileName(String folderPath, String fileName) {
-    String baseName = p.basenameWithoutExtension(fileName);
-    String ext = p.extension(fileName);
+    final baseName = p.basenameWithoutExtension(fileName);
+    final ext = p.extension(fileName);
     String finalPath = p.join(folderPath, fileName);
     int counter = 1;
-
     while (File(finalPath).existsSync()) {
       finalPath = p.join(folderPath, '$baseName($counter)$ext');
       counter++;
@@ -729,16 +770,31 @@ class DeviceSharingService extends ChangeNotifier {
     stopDiscovery();
     _serverSocket?.close();
     _incomingTransferController.close();
+    _errorController.close();
     super.dispose();
   }
 }
 
+// ── Extension helpers ─────────────────────────────────────
+extension _ListExt<T> on List<T> {
+  T? firstWhereOrNull(bool Function(T) test) {
+    for (final element in this) {
+      if (test(element)) return element;
+    }
+    return null;
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+// IncomingTransferPrompt
+// ─────────────────────────────────────────────────────────
 class IncomingTransferPrompt {
   final String transferId;
   final String senderName;
   final String fileName;
   final int fileSize;
   final String pin;
+  final bool pinMatches;
   Completer<bool>? completer;
 
   IncomingTransferPrompt({
@@ -747,6 +803,7 @@ class IncomingTransferPrompt {
     required this.fileName,
     required this.fileSize,
     required this.pin,
+    this.pinMatches = false,
   });
 
   String get formattedSize {

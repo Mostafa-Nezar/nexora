@@ -90,6 +90,7 @@ class TransferItem {
   final String? filePath;
   final String? mimeType;
   final String checksumSha256;
+  String? savedPath; // path where received file was saved
   int transferredBytes;
   TransferStatus status;
   double speedBytesPerSec;
