@@ -588,36 +588,16 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                         ),
                         if (file.path != null) ...[
                           const SizedBox(width: 10),
+                          const Icon(Icons.link_rounded,
+                              color: Colors.white24, size: 12),
+                          const SizedBox(width: 4),
                           Expanded(
-                            child: GestureDetector(
-                              onTap: () {
-                                Clipboard.setData(ClipboardData(text: file.path!));
-                                HapticFeedback.selectionClick();
-                                AppToast.success(context, 'Path copied: ${file.path!}');
-                              },
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.folder_open_rounded,
-                                    color: Colors.cyanAccent.withValues(alpha: 0.7),
-                                    size: 12,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: Text(
-                                      file.path!.replaceFirst('/storage/emulated/0/', ''),
-                                      style: TextStyle(
-                                        color: Colors.cyanAccent.withValues(alpha: 0.75),
-                                        fontSize: 10,
-                                        decoration: TextDecoration.underline,
-                                        decorationColor: Colors.cyanAccent.withValues(alpha: 0.4),
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                            child: Text(
+                              file.path!.replaceFirst(RegExp(r'.*/'), '…/'),
+                              style: const TextStyle(
+                                  color: Colors.white24, fontSize: 10),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
