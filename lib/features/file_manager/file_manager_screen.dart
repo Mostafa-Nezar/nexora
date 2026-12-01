@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -34,82 +35,6 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       duration: const Duration(milliseconds: 400),
     );
     _animController.forward();
-    _loadSavedFiles();
-  }
-
-  Future<File> _getIndexFile() async {
-    final appDocDir = await getApplicationDocumentsDirectory();
-    return File('${appDocDir.path}/nexora_file_manager_index.json');
-  }
-
-  Future<void> _saveFilesIndex() async {
-    try {
-      final indexFile = await _getIndexFile();
-      final paths = _pickedFiles
-          .map((f) => f.path)
-          .whereType<String>()
-          .toSet()
-          .toList();
-      await indexFile.writeAsString(jsonEncode(paths));
-    } catch (_) {
-      // Ignore index write errors
-    }
-  }
-
-  Future<void> _loadSavedFiles() async {
-    setState(() => _isLoading = true);
-    try {
-      final seenPaths = <String>{};
-      final loaded = <PlatformFile>[];
-
-      Future<void> addIfValid(String path) async {
-        if (seenPaths.contains(path)) return;
-        final f = File(path);
-        if (await f.exists()) {
-          seenPaths.add(path);
-          final size = await f.length();
-          final name = path.split(Platform.pathSeparator).last.split('/').last;
-          loaded.add(PlatformFile(name: name, path: path, size: size));
-        }
-      }
-
-      // 1. Load from persisted index
-      final indexFile = await _getIndexFile();
-      if (await indexFile.exists()) {
-        final raw = await indexFile.readAsString();
-        final decoded = jsonDecode(raw);
-        if (decoded is List) {
-          for (final item in decoded) {
-            if (item is String) {
-              await addIfValid(item);
-            }
-          }
-        }
-      }
-
-      // 2. Scan target nexora directory for any files created/stored there
-      try {
-        final targetDir = await _getTargetDirectory();
-        if (await targetDir.exists()) {
-          await for (final entity in targetDir.list()) {
-            if (entity is File) {
-              await addIfValid(entity.path);
-            }
-          }
-        }
-      } catch (_) {}
-
-      if (mounted) {
-        setState(() {
-          _pickedFiles = loaded;
-        });
-        await _saveFilesIndex();
-      }
-    } catch (_) {
-      // Ignore load errors
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
   }
 
   @override
@@ -124,16 +49,7 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       final result = await FilePicker.platform.pickFiles(allowMultiple: multiple);
       if (!mounted) return;
       if (result != null && result.files.isNotEmpty) {
-        setState(() {
-          final existingPaths = _pickedFiles.map((f) => f.path).toSet();
-          for (final f in result.files) {
-            if (f.path == null || !existingPaths.contains(f.path)) {
-              _pickedFiles.insert(0, f);
-              if (f.path != null) existingPaths.add(f.path);
-            }
-          }
-        });
-        await _saveFilesIndex();
+        setState(() => _pickedFiles = result.files);
         final count = result.files.length;
         AppToast.success(context, count == 1
             ? 'Selected: ${result.files.first.name}'
@@ -307,17 +223,43 @@ class _FileManagerScreenState extends State<FileManagerScreen>
         size: fileSize,
       );
 
+      await _syncToDeviceFiles(file);
+
       HapticFeedback.lightImpact();
       if (mounted) {
         setState(() {
           _pickedFiles.insert(0, platformFile);
         });
-        await _saveFilesIndex();
         AppToast.success(context, 'Created: $fileName');
       }
     } catch (e) {
       if (mounted) AppToast.error(context, 'Failed to create file: $e');
     }
+  }
+
+  Future<File> _syncToDeviceFiles(File file, {String? oldFileName}) async {
+    File syncedFile = file;
+    try {
+      final targetDir = await _getTargetDirectory();
+      final fileName = file.uri.pathSegments.last;
+      if (oldFileName != null && oldFileName != fileName) {
+        final oldPublic = File('${targetDir.path}${Platform.pathSeparator}$oldFileName');
+        if (await oldPublic.exists()) {
+          await oldPublic.delete();
+        }
+      }
+      if (!file.path.startsWith(targetDir.path)) {
+        final publicPath = '${targetDir.path}${Platform.pathSeparator}$fileName';
+        syncedFile = await file.copy(publicPath);
+      }
+      if (Platform.isAndroid) {
+        const btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
+        await btChannel.invokeMethod('scanFile', {'path': syncedFile.path});
+      }
+    } catch (_) {
+      // Best-effort sync to public Downloads/nexora and MediaStore
+    }
+    return syncedFile;
   }
 
   Future<void> _shareFile(PlatformFile file) async {
@@ -330,125 +272,25 @@ class _FileManagerScreenState extends State<FileManagerScreen>
   }
 
   Future<void> _shareFilesViaBluetooth(List<PlatformFile> files) async {
-    final paths = files.map((f) => f.path).whereType<String>().toList();
-    if (paths.isEmpty) {
-      if (mounted) AppToast.error(context, 'Selected files have no local path.');
+    final validFiles = files.where((f) => f.path != null).toList();
+    if (validFiles.isEmpty) {
+      if (mounted) AppToast.error(context, 'Selected file has no local path.');
       return;
     }
-    const btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
-    try {
-      await btChannel.invokeMethod('requestBluetoothPermissions');
-      final rawDevices = await btChannel.invokeMethod<List<dynamic>>('getPairedDevices');
-      final devices = (rawDevices ?? [])
-          .whereType<Map>()
-          .map((m) => Map<String, dynamic>.from(m))
-          .toList();
-
-      if (!mounted) return;
-
-      final selectedAddress = await showModalBottomSheet<String>(
-        context: context,
-        backgroundColor: const Color(0xFF0F172A),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        builder: (ctx) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.bluetooth_rounded, color: Colors.cyanAccent),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Text(
-                        'Select Bluetooth Device',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close, color: Colors.white54),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (devices.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      'No paired Bluetooth devices found. Pair a device in settings or use system Bluetooth below.',
-                      style: TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                  )
-                else
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 260),
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: devices.length,
-                      separatorBuilder: (_, __) => Divider(
-                        color: Colors.white.withValues(alpha: 0.08),
-                        height: 1,
-                      ),
-                      itemBuilder: (_, i) {
-                        final d = devices[i];
-                        final name = (d['name'] ?? 'Unknown Device').toString();
-                        final addr = (d['address'] ?? '').toString();
-                        return ListTile(
-                          leading: const Icon(Icons.devices_rounded, color: Colors.cyanAccent),
-                          title: Text(name, style: const TextStyle(color: Colors.white)),
-                          subtitle: Text(addr, style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                          trailing: const Icon(Icons.send_rounded, color: Colors.cyanAccent, size: 18),
-                          onTap: () => Navigator.pop(ctx, addr),
-                        );
-                      },
-                    ),
-                  ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () => Navigator.pop(ctx, '__system__'),
-                    icon: const Icon(Icons.bluetooth_searching_rounded, color: Colors.cyanAccent),
-                    label: const Text(
-                      'Open Bluetooth Share',
-                      style: TextStyle(color: Colors.cyanAccent),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.4)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-      if (selectedAddress == null) return;
-      await btChannel.invokeMethod('shareViaBluetooth', {
-        'paths': paths,
-        if (selectedAddress != '__system__') 'address': selectedAddress,
-      });
-    } catch (e) {
-      if (mounted) {
-        AppToast.error(context, 'Bluetooth share failed: $e');
-      }
-    }
+    final targetFile = validFiles.first;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _BluetoothShareSheet(file: targetFile),
+    );
   }
 
   void _removeFile(PlatformFile file) {
     setState(() => _pickedFiles.remove(file));
-    _saveFilesIndex();
     HapticFeedback.selectionClick();
   }
 
@@ -560,7 +402,6 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                     ? null
                     : () {
                         setState(() => _pickedFiles = []);
-                        _saveFilesIndex();
                         HapticFeedback.heavyImpact();
                       },
               ),
@@ -761,12 +602,23 @@ class _FileManagerScreenState extends State<FileManagerScreen>
               ),
             ),
             // Actions
-            Column(
+            Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  icon: const Icon(Icons.share_rounded,
-                      color: Colors.white38, size: 18),
-                  onPressed: () => _shareFile(file),
+                  icon: const Icon(Icons.bluetooth_rounded,
+                      color: Colors.cyanAccent, size: 18),
+                  onPressed: () => _shareFilesViaBluetooth([file]),
+                  tooltip: 'Share via Bluetooth',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                ),
+                Column(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.share_rounded,
+                          color: Colors.white38, size: 18),
+                      onPressed: () => _shareFile(file),
                   tooltip: 'Share',
                 ),
                 IconButton(
@@ -775,6 +627,8 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                   onPressed: () => _removeFile(file),
                   tooltip: 'Remove',
                 ),
+              ],
+            ),
               ],
             ),
           ],
@@ -1115,17 +969,17 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       try {
         final f = File(path);
         await f.writeAsString(controller.text);
-        final newSize = await f.length();
+        final synced = await _syncToDeviceFiles(f);
+        final newSize = await synced.length();
         if (mounted) {
           setState(() {
             _pickedFiles[index] = PlatformFile(
               name: file.name,
-              path: path,
+              path: synced.path,
               size: newSize,
             );
           });
-          await _saveFilesIndex();
-          AppToast.success(context, 'Saved ${file.name}');
+          AppToast.success(context, 'Saved changes to ${file.name}');
         }
       } catch (e) {
         if (mounted) AppToast.error(context, 'Failed to save: $e');
@@ -1232,16 +1086,16 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       final oldFile = File(path);
       final newPath = '${oldFile.parent.path}${Platform.pathSeparator}$newName';
       final renamed = await oldFile.rename(newPath);
-      final size = await renamed.length();
+      final synced = await _syncToDeviceFiles(renamed, oldFileName: file.name);
+      final size = await synced.length();
       if (mounted) {
         setState(() {
           _pickedFiles[index] = PlatformFile(
             name: newName,
-            path: renamed.path,
+            path: synced.path,
             size: size,
           );
         });
-        await _saveFilesIndex();
         AppToast.success(context, 'Renamed to $newName');
       }
     } catch (e) {
@@ -1268,7 +1122,6 @@ class _FileManagerScreenState extends State<FileManagerScreen>
             PlatformFile(name: copyName, path: dest.path, size: size),
           );
         });
-        await _saveFilesIndex();
         AppToast.success(context, 'Duplicated: $copyName');
       }
     } catch (e) {
@@ -1310,7 +1163,6 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       if (await f.exists()) await f.delete();
       if (mounted) {
         setState(() => _pickedFiles.removeAt(index));
-        await _saveFilesIndex();
         AppToast.success(context, 'Deleted ${file.name}');
       }
     } catch (e) {
@@ -1483,6 +1335,260 @@ class _FileManagerScreenState extends State<FileManagerScreen>
             textAlign: TextAlign.center,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BluetoothShareSheet extends StatefulWidget {
+  final PlatformFile file;
+  const _BluetoothShareSheet({required this.file});
+
+  @override
+  State<_BluetoothShareSheet> createState() => _BluetoothShareSheetState();
+}
+
+class _BluetoothShareSheetState extends State<_BluetoothShareSheet> {
+  static const _btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
+  static const _btEvents = EventChannel('com.mostafanazar.nexora/bluetooth_events');
+
+  StreamSubscription? _sub;
+  final List<Map<String, dynamic>> _devices = [];
+  bool _isScanning = false;
+  String _statusText = 'Initializing Bluetooth...';
+  String _transferState = 'idle'; // idle | connecting | sending | success | error
+  double _progress = 0.0;
+  String? _selectedAddress;
+
+  @override
+  void initState() {
+    super.initState();
+    _initBluetoothAndScan();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _btChannel.invokeMethod('stopClassicDiscovery').catchError((_) {});
+    super.dispose();
+  }
+
+  Future<void> _initBluetoothAndScan() async {
+    try {
+      final granted = await _btChannel.invokeMethod<bool>('requestPermissions') ?? false;
+      if (!granted) {
+        if (mounted) setState(() => _statusText = 'Bluetooth permissions denied.');
+        return;
+      }
+      final enabled = await _btChannel.invokeMethod<bool>('enableBluetooth') ?? false;
+      if (!enabled) {
+        if (mounted) setState(() => _statusText = 'Please turn on Bluetooth, then tap Scan.');
+        return;
+      }
+      _sub = _btEvents.receiveBroadcastStream().listen(_onBtEvent);
+      await _loadBondedAndScan();
+    } catch (e) {
+      if (mounted) setState(() => _statusText = 'Bluetooth error: $e');
+    }
+  }
+
+  Future<void> _loadBondedAndScan() async {
+    if (!mounted) return;
+    setState(() {
+      _isScanning = true;
+      _statusText = 'Scanning for nearby devices...';
+    });
+    try {
+      final bonded = await _btChannel.invokeMethod<List<dynamic>>('getBondedDevices') ?? [];
+      for (final item in bonded) {
+        if (item is Map) {
+          _upsertDevice(Map<String, dynamic>.from(item));
+        }
+      }
+      await _btChannel.invokeMethod('startClassicDiscovery');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isScanning = false;
+          _statusText = 'Scan failed: $e';
+        });
+      }
+    }
+  }
+
+  void _upsertDevice(Map<String, dynamic> dev) {
+    final addr = dev['address']?.toString();
+    if (addr == null || addr.isEmpty) return;
+    final idx = _devices.indexWhere((d) => d['address'] == addr);
+    if (idx >= 0) {
+      _devices[idx] = {..._devices[idx], ...dev};
+    } else {
+      _devices.add(dev);
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onBtEvent(dynamic event) {
+    if (event is! Map || !mounted) return;
+    final type = event['type']?.toString();
+    if (type == 'device_found') {
+      _upsertDevice({
+        'name': event['name'] ?? 'Unknown Device',
+        'address': event['address'] ?? '',
+        'bonded': event['bonded'] ?? false,
+      });
+    } else if (type == 'discovery_finished') {
+      setState(() {
+        _isScanning = false;
+        if (_transferState == 'idle') {
+          _statusText = _devices.isEmpty ? 'No devices found.' : 'Select a device to send';
+        }
+      });
+    } else if (type == 'transfer_progress') {
+      final status = event['status']?.toString() ?? 'sending';
+      final sent = (event['sent'] as num?)?.toDouble() ?? 0.0;
+      final total = (event['total'] as num?)?.toDouble() ?? 1.0;
+      final msg = event['message']?.toString() ?? '';
+      setState(() {
+        _transferState = status;
+        _progress = total > 0 ? (sent / total).clamp(0.0, 1.0) : 0.0;
+        _statusText = msg.isNotEmpty ? msg : status;
+      });
+    }
+  }
+
+  Future<void> _sendToDevice(Map<String, dynamic> device) async {
+    final addr = device['address']?.toString();
+    final path = widget.file.path;
+    if (addr == null || path == null) return;
+    setState(() {
+      _selectedAddress = addr;
+      _transferState = 'connecting';
+      _progress = 0.0;
+      _statusText = 'Connecting to ${device['name']}...';
+    });
+    try {
+      await _btChannel.invokeMethod('sendFileToDevice', {
+        'address': addr,
+        'path': path,
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _transferState = 'error';
+          _statusText = 'Failed to start transfer: $e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.bluetooth_rounded, color: Colors.cyanAccent, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Share "${widget.file.name}"',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (_transferState == 'idle')
+                  IconButton(
+                    icon: Icon(
+                      _isScanning ? Icons.stop_rounded : Icons.refresh_rounded,
+                      color: Colors.cyanAccent,
+                    ),
+                    onPressed: _isScanning
+                        ? () => _btChannel.invokeMethod('stopClassicDiscovery')
+                        : _loadBondedAndScan,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _statusText,
+              style: TextStyle(
+                color: _transferState == 'error'
+                    ? Colors.redAccent
+                    : _transferState == 'success'
+                        ? Colors.greenAccent
+                        : Colors.white70,
+                fontSize: 13,
+              ),
+            ),
+            if (_transferState == 'connecting' || _transferState == 'sending') ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(
+                value: _transferState == 'connecting' ? null : _progress,
+                backgroundColor: Colors.white12,
+                color: Colors.cyanAccent,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${(_progress * 100).toStringAsFixed(0)}%',
+                style: const TextStyle(color: Colors.cyanAccent, fontSize: 12),
+              ),
+            ],
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: _devices.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No Bluetooth devices yet.',
+                          style: TextStyle(color: Colors.white38),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: _devices.length,
+                      separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+                      itemBuilder: (ctx, i) {
+                        final d = _devices[i];
+                        final name = d['name']?.toString() ?? 'Unknown';
+                        final addr = d['address']?.toString() ?? '';
+                        final isSelected = addr == _selectedAddress;
+                        return ListTile(
+                          leading: Icon(
+                            Icons.devices_rounded,
+                            color: isSelected ? Colors.cyanAccent : Colors.white54,
+                          ),
+                          title: Text(name, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                          subtitle: Text(addr, style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                          trailing: isSelected && _transferState == 'sending'
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent),
+                                )
+                              : const Icon(Icons.send_rounded, color: Colors.cyanAccent, size: 18),
+                          onTap: (_transferState == 'connecting' || _transferState == 'sending')
+                              ? null
+                              : () => _sendToDevice(d),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

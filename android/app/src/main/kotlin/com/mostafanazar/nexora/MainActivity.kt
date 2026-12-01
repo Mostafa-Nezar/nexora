@@ -358,6 +358,183 @@ class MainActivity : FlutterFragmentActivity() {
                             result.error("BT_SHARE_ERROR", e.localizedMessage ?: "Failed to share via Bluetooth.", null)
                         }
                     }
+                    "scanFile" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrEmpty()) {
+                            result.error("INVALID_ARGS", "No file path provided.", null)
+                            return@setMethodCallHandler
+                        }
+                        android.media.MediaScannerConnection.scanFile(
+                            this,
+                            arrayOf(path),
+                            null,
+                            null
+                        )
+                        result.success(true)
+                    }
+                    "enableBluetooth" -> {
+                        val adapter = bluetoothAdapter
+                        if (adapter == null) {
+                            result.error("NO_BT", "Bluetooth is not supported on this device.", null)
+                            return@setMethodCallHandler
+                        }
+                        if (adapter.isEnabled) {
+                            result.success(true)
+                        } else {
+                            @SuppressLint("MissingPermission")
+                            val enableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                            startActivity(enableIntent)
+                            result.success(false)
+                        }
+                    }
+                    "getBondedDevices" -> {
+                        val adapter = bluetoothAdapter
+                        if (adapter == null) {
+                            result.success(emptyList<Map<String, Any>>())
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            @SuppressLint("MissingPermission")
+                            val list = adapter.bondedDevices?.map { d ->
+                                mapOf(
+                                    "name" to (d.name ?: "Unknown Device"),
+                                    "address" to d.address,
+                                    "bonded" to true
+                                )
+                            } ?: emptyList()
+                            result.success(list)
+                        } catch (e: SecurityException) {
+                            result.error("PERMISSION_DENIED", e.localizedMessage ?: "Missing Bluetooth permission.", null)
+                        }
+                    }
+                    "sendFileToDevice" -> {
+                        val address = call.argument<String>("address")
+                        val path = call.argument<String>("path")
+                        val adapter = bluetoothAdapter
+                        if (address.isNullOrEmpty() || path.isNullOrEmpty() || adapter == null) {
+                            result.error("INVALID_ARGS", "Missing device address or file path.", null)
+                            return@setMethodCallHandler
+                        }
+                        val file = File(path)
+                        if (!file.exists()) {
+                            result.error("FILE_NOT_FOUND", "File does not exist.", null)
+                            return@setMethodCallHandler
+                        }
+                        result.success(true)
+                        Thread {
+                            fun emitProgress(status: String, sent: Long, total: Long, msg: String = "") {
+                                runOnUiThread {
+                                    btEventSink?.success(
+                                        mapOf(
+                                            "type" to "transfer_progress",
+                                            "status" to status,
+                                            "sent" to sent,
+                                            "total" to total,
+                                            "message" to msg
+                                        )
+                                    )
+                                }
+                            }
+                            val totalBytes = file.length()
+                            var socket: android.bluetooth.BluetoothSocket? = null
+                            try {
+                                emitProgress("connecting", 0L, totalBytes, "Connecting to device...")
+                                @SuppressLint("MissingPermission")
+                                if (adapter.isDiscovering) adapter.cancelDiscovery()
+                                val device = adapter.getRemoteDevice(address)
+                                val obexUuid = java.util.UUID.fromString("00001105-0000-1000-8000-00805F9B34FB")
+                                @SuppressLint("MissingPermission")
+                                socket = device.createRfcommSocketToServiceRecord(obexUuid)
+                                @SuppressLint("MissingPermission")
+                                socket.connect()
+
+                                val out = socket.outputStream
+                                val input = socket.inputStream
+
+                                // OBEX CONNECT (0x80, len=7, version=0x10, flags=0x00, maxPacket=0x2000)
+                                val connectReq = byteArrayOf(
+                                    0x80.toByte(), 0x00, 0x07, 0x10, 0x00, 0x20, 0x00
+                                )
+                                out.write(connectReq)
+                                out.flush()
+                                val respBuf = ByteArray(256)
+                                val respLen = input.read(respBuf)
+                                if (respLen < 3 || (respBuf[0].toInt() and 0xFF) != 0xA0) {
+                                    throw Exception("Device rejected OBEX connection.")
+                                }
+
+                                // Build OBEX PUT header with Name + Length
+                                val nameBytes = (file.name + "\u0000").toByteArray(Charsets.UTF_16BE)
+                                val nameHeaderLen = 3 + nameBytes.size
+                                val lenHeader = byteArrayOf(
+                                    0xC3.toByte(),
+                                    ((totalBytes shr 24) and 0xFF).toByte(),
+                                    ((totalBytes shr 16) and 0xFF).toByte(),
+                                    ((totalBytes shr 8) and 0xFF).toByte(),
+                                    (totalBytes and 0xFF).toByte()
+                                )
+
+                                val buffer = ByteArray(4096)
+                                var sentBytes = 0L
+                                file.inputStream().use { fis ->
+                                    var firstPacket = true
+                                    while (true) {
+                                        val read = fis.read(buffer)
+                                        if (read == -1) {
+                                            // Final empty PUT (0x82) with End-Of-Body (0x49, len=3)
+                                            val endPkt = byteArrayOf(0x82.toByte(), 0x00, 0x06, 0x49, 0x00, 0x03)
+                                            out.write(endPkt)
+                                            out.flush()
+                                            val ackLen = input.read(respBuf)
+                                            if (ackLen < 1 || (respBuf[0].toInt() and 0xFF) != 0xA0) {
+                                                throw Exception("Transfer not accepted by receiver.")
+                                            }
+                                            break
+                                        }
+                                        val bodyHeaderLen = 3 + read
+                                        val headersSize = (if (firstPacket) nameHeaderLen + lenHeader.size else 0) + bodyHeaderLen
+                                        val pktLen = 3 + headersSize
+                                        val pkt = java.io.ByteArrayOutputStream(pktLen)
+                                        pkt.write(0x02) // PUT (not final)
+                                        pkt.write((pktLen shr 8) and 0xFF)
+                                        pkt.write(pktLen and 0xFF)
+                                        if (firstPacket) {
+                                            pkt.write(0x01) // Name header
+                                            pkt.write((nameHeaderLen shr 8) and 0xFF)
+                                            pkt.write(nameHeaderLen and 0xFF)
+                                            pkt.write(nameBytes)
+                                            pkt.write(lenHeader)
+                                            firstPacket = false
+                                        }
+                                        pkt.write(0x48) // Body header
+                                        pkt.write((bodyHeaderLen shr 8) and 0xFF)
+                                        pkt.write(bodyHeaderLen and 0xFF)
+                                        pkt.write(buffer, 0, read)
+                                        out.write(pkt.toByteArray())
+                                        out.flush()
+
+                                        val ackLen = input.read(respBuf)
+                                        if (ackLen < 1 || ((respBuf[0].toInt() and 0xFF) != 0x90 && (respBuf[0].toInt() and 0xFF) != 0xA0)) {
+                                            throw Exception("Transfer interrupted by receiver.")
+                                        }
+                                        sentBytes += read
+                                        emitProgress("sending", sentBytes, totalBytes, "Sending ${file.name}...")
+                                    }
+                                }
+
+                                // OBEX DISCONNECT (0x81, len=3)
+                                out.write(byteArrayOf(0x81.toByte(), 0x00, 0x03))
+                                out.flush()
+                                emitProgress("success", totalBytes, totalBytes, "File sent successfully!")
+                            } catch (e: Exception) {
+                                emitProgress("error", 0L, totalBytes, e.localizedMessage ?: "Bluetooth transfer failed.")
+                            } finally {
+                                try {
+                                    socket?.close()
+                                } catch (_: Exception) {}
+                            }
+                        }.start()
+                    }
                     else -> result.notImplemented()
                 }
             }

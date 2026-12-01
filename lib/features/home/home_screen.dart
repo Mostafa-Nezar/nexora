@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../device_controls/device_controls_screen.dart';
+import '../device_controls/battery_screen.dart';
+import '../connectivity/bluetooth_screen.dart';
 import '../scanner/scanner_screen.dart';
 import '../share_actions/share_actions_screen.dart';
 import '../file_manager/file_manager_screen.dart';
@@ -115,6 +117,24 @@ class HomeScreen extends StatelessWidget {
                     bgColor: AppColors.sharingBg,
                     accentColor: AppColors.sharingAccent,
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DeviceSharingScreen())),
+                  ),
+                  _buildToolCard(
+                    context: context,
+                    title: 'Bluetooth',
+                    subtitle: 'Scan, Pair, Hardware Radio',
+                    icon: Icons.bluetooth,
+                    bgColor: AppColors.connectBg,
+                    accentColor: AppColors.connectAccent,
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BluetoothScreen())),
+                  ),
+                  _buildToolCard(
+                    context: context,
+                    title: 'Battery',
+                    subtitle: 'Level, Charging, Power Mode',
+                    icon: Icons.battery_charging_full,
+                    bgColor: AppColors.deviceBg,
+                    accentColor: AppColors.deviceAccent,
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BatteryScreen())),
                   ),
                 ],
               ),

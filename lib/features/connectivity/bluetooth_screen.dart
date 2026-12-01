@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -41,7 +42,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
   bool _isClassicScanning = false;
   BluetoothDevice? _connectedDevice;
   List<BluetoothService> _discoveredServices = [];
-  bool _isConnecting = false;
+  String? _connectingDeviceId;
 
   StreamSubscription<BluetoothAdapterState>? _adapterSubscription;
   StreamSubscription<List<ScanResult>>? _scanSubscription;
@@ -272,7 +273,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
   }
 
   Future<void> _connectToDevice(BluetoothDevice device) async {
-    setState(() => _isConnecting = true);
+    setState(() => _connectingDeviceId = device.remoteId.str);
     try {
       if (_isScanning) {
         await _stopScan();
@@ -285,13 +286,13 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
         setState(() {
           _connectedDevice = device;
           _discoveredServices = services;
-          _isConnecting = false;
+          _connectingDeviceId = null;
         });
         AppToast.success(context, 'Connected to ${device.platformName.isNotEmpty ? device.platformName : "Device"}');
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isConnecting = false);
+        setState(() => _connectingDeviceId = null);
         AppToast.error(context, 'Connection failed: $e');
       }
     }
@@ -337,7 +338,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
       backgroundColor: const Color(0xFF030712),
       appBar: AppBar(
         title: const Text(
-          'Bluetooth & Hardware Specs',
+          'Bluetooth & Specs',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
         backgroundColor: const Color(0xFF0A192F),
@@ -549,7 +550,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
             ),
           ),
           ElevatedButton(
-            onPressed: _isConnecting
+            onPressed: _connectingDeviceId == device.remoteId.str
                 ? null
                 : () => isConnected ? _disconnectDevice(device) : _connectToDevice(device),
             style: ElevatedButton.styleFrom(
@@ -557,7 +558,9 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             ),
             child: Text(
-              isConnected ? 'Disconnect' : 'Connect',
+              _connectingDeviceId == device.remoteId.str
+                  ? 'Connecting...'
+                  : (isConnected ? 'Disconnect' : 'Connect'),
               style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
           ),
@@ -642,7 +645,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
               ),
               if (r.advertisementData.connectable)
                 ElevatedButton(
-                  onPressed: _isConnecting
+                  onPressed: _connectingDeviceId == r.device.remoteId.str
                       ? null
                       : () => isConnected ? _disconnectDevice(r.device) : _connectToDevice(r.device),
                   style: ElevatedButton.styleFrom(
@@ -650,7 +653,9 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   ),
                   child: Text(
-                    isConnected ? 'Disconnect' : 'Connect',
+                    _connectingDeviceId == r.device.remoteId.str
+                        ? 'Connecting...'
+                        : (isConnected ? 'Disconnect' : 'Connect'),
                     style: const TextStyle(color: Colors.white, fontSize: 12),
                   ),
                 ),
@@ -716,6 +721,36 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
                     ),
                   ),
                 ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: () async {
+              final result = await FilePicker.platform.pickFiles();
+              final path = result?.files.single.path;
+              if (path == null) return;
+              try {
+                await _btChannel.invokeMethod('sendFileToDevice', {
+                  'address': device.remoteId.str,
+                  'path': path,
+                });
+                if (mounted) {
+                  AppToast.success(context, 'Sending ${result!.files.single.name}...');
+                }
+              } catch (e) {
+                if (mounted) {
+                  AppToast.error(context, 'Send failed: $e');
+                }
+              }
+            },
+            icon: const Icon(Icons.upload_file_rounded, color: Colors.black),
+            label: const Text(
+              'Send File via Bluetooth',
+              style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.tealAccent,
+              minimumSize: const Size.fromHeight(42),
+            ),
+          ),
         ],
       ),
     );
