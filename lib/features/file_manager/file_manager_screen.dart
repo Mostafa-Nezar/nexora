@@ -473,9 +473,14 @@ class _FileManagerScreenState extends State<FileManagerScreen>
 
   Widget _buildFileCard(PlatformFile file, int index) {
     final ext = file.extension?.toUpperCase() ?? '?';
-    final sizeKb = (file.size / 1024).toStringAsFixed(1);
-    final sizeMb = (file.size / (1024 * 1024)).toStringAsFixed(2);
-    final displaySize = file.size > 1024 * 1024 ? '$sizeMb MB' : '$sizeKb KB';
+    final String displaySize;
+    if (file.size < 1024) {
+      displaySize = '${file.size} B';
+    } else if (file.size < 1024 * 1024) {
+      displaySize = '${(file.size / 1024).toStringAsFixed(1)} KB';
+    } else {
+      displaySize = '${(file.size / (1024 * 1024)).toStringAsFixed(2)} MB';
+    }
 
     Color extColor = AppColors.fileAccent;
     IconData extIcon = Icons.insert_drive_file_rounded;
@@ -522,13 +527,14 @@ class _FileManagerScreenState extends State<FileManagerScreen>
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: extColor.withValues(alpha: 0.2), width: 1),
             ),
-        child: Row(
-          children: [
-            // File type icon block
-            Container(
-              width: 60,
-              height: 70,
-              decoration: BoxDecoration(
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // File type icon block
+              Container(
+                width: 60,
+                decoration: BoxDecoration(
                 color: extColor.withValues(alpha: 0.1),
                 borderRadius: const BorderRadius.only(
                   topLeft: Radius.circular(16),
@@ -582,16 +588,36 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                         ),
                         if (file.path != null) ...[
                           const SizedBox(width: 10),
-                          const Icon(Icons.link_rounded,
-                              color: Colors.white24, size: 12),
-                          const SizedBox(width: 4),
                           Expanded(
-                            child: Text(
-                              file.path!.replaceFirst(RegExp(r'.*/'), '…/'),
-                              style: const TextStyle(
-                                  color: Colors.white24, fontSize: 10),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            child: GestureDetector(
+                              onTap: () {
+                                Clipboard.setData(ClipboardData(text: file.path!));
+                                HapticFeedback.selectionClick();
+                                AppToast.success(context, 'Path copied: ${file.path!}');
+                              },
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.folder_open_rounded,
+                                    color: Colors.cyanAccent.withValues(alpha: 0.7),
+                                    size: 12,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      file.path!.replaceFirst('/storage/emulated/0/', ''),
+                                      style: TextStyle(
+                                        color: Colors.cyanAccent.withValues(alpha: 0.75),
+                                        fontSize: 10,
+                                        decoration: TextDecoration.underline,
+                                        decorationColor: Colors.cyanAccent.withValues(alpha: 0.4),
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
@@ -606,32 +632,26 @@ class _FileManagerScreenState extends State<FileManagerScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  icon: const Icon(Icons.bluetooth_rounded,
-                      color: Colors.cyanAccent, size: 18),
-                  onPressed: () => _shareFilesViaBluetooth([file]),
-                  tooltip: 'Share via Bluetooth',
+                  icon: const Icon(Icons.more_vert_rounded,
+                      color: Colors.white70, size: 20),
+                  onPressed: () => _showFileOperationsSheet(file, index),
+                  tooltip: 'More actions',
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                ),
-                Column(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.share_rounded,
-                          color: Colors.white38, size: 18),
-                      onPressed: () => _shareFile(file),
-                  tooltip: 'Share',
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 ),
                 IconButton(
                   icon: const Icon(Icons.close_rounded,
-                      color: Colors.white24, size: 18),
+                      color: Colors.white38, size: 18),
                   onPressed: () => _removeFile(file),
                   tooltip: 'Remove',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 ),
-              ],
-            ),
+                const SizedBox(width: 4),
               ],
             ),
           ],
+        ),
         ),
       ),
         ),
