@@ -10,7 +10,32 @@ class AppToast {
   }
 
   static void error(BuildContext context, String message) {
-    _show(context, message, isError: true);
+    _show(context, _sanitizeErrorMessage(message), isError: true);
+  }
+
+  static String _sanitizeErrorMessage(String message) {
+    final lower = message.toLowerCase();
+    if (lower.contains('flutterblueplusexception') ||
+        lower.contains('fbp-code')) {
+      if (lower.contains('timed out')) {
+        return 'Connection timed out. Make sure the device is nearby and ready to pair.';
+      }
+      return 'Bluetooth operation failed. Please try again.';
+    }
+    if (lower.contains('platformexception') ||
+        lower.contains('socketexception') ||
+        lower.contains('filesystemexception') ||
+        lower.contains('exception:')) {
+      final colonIndex = message.indexOf(':');
+      if (colonIndex > 0 && colonIndex < 40) {
+        final prefix = message.substring(0, colonIndex).trim();
+        if (!prefix.toLowerCase().contains('exception')) {
+          return '$prefix. Please try again.';
+        }
+      }
+      return 'Something went wrong. Please try again.';
+    }
+    return message;
   }
 
   static void _show(

@@ -190,27 +190,38 @@ class _FileManagerScreenState extends State<FileManagerScreen>
         ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true) {
+      nameController.dispose();
+      extController.dispose();
+      contentController.dispose();
+      return;
+    }
 
     final rawName = nameController.text.trim();
+    final rawExt = extController.text.trim().replaceFirst(RegExp(r'^\.+'), '');
+    final content = contentController.text;
+    nameController.dispose();
+    extController.dispose();
+    contentController.dispose();
+
     if (rawName.isEmpty) {
       if (mounted) AppToast.error(context, 'Please enter a file name.');
       return;
     }
 
-    final rawExt = extController.text.trim().replaceFirst(RegExp(r'^\.+'), '');
     final fileName = rawName.contains('.') || rawExt.isEmpty
         ? rawName
         : '$rawName.$rawExt';
-    final content = contentController.text;
 
     try {
       Directory dir = await _getTargetDirectory();
       File file = File('${dir.path}/$fileName');
+      bool usedFallback = false;
       try {
         await file.writeAsString(content);
       } catch (_) {
         // Fallback to app documents directory if public Download is restricted
+        usedFallback = true;
         dir = await getApplicationDocumentsDirectory();
         file = File('${dir.path}/$fileName');
         await file.writeAsString(content);
@@ -223,7 +234,9 @@ class _FileManagerScreenState extends State<FileManagerScreen>
         size: fileSize,
       );
 
-      await _syncToDeviceFiles(file);
+      if (usedFallback) {
+        await _syncToDeviceFiles(file);
+      }
 
       HapticFeedback.lightImpact();
       if (mounted) {
@@ -1387,8 +1400,8 @@ class _BluetoothShareSheetState extends State<_BluetoothShareSheet> {
       }
       _sub = _btEvents.receiveBroadcastStream().listen(_onBtEvent);
       await _loadBondedAndScan();
-    } catch (e) {
-      if (mounted) setState(() => _statusText = 'Bluetooth error: $e');
+    } catch (_) {
+      if (mounted) setState(() => _statusText = 'Unable to initialize Bluetooth.');
     }
   }
 
@@ -1406,11 +1419,11 @@ class _BluetoothShareSheetState extends State<_BluetoothShareSheet> {
         }
       }
       await _btChannel.invokeMethod('startClassicDiscovery');
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _isScanning = false;
-          _statusText = 'Scan failed: $e';
+          _statusText = 'Could not scan for nearby devices.';
         });
       }
     }
@@ -1472,11 +1485,11 @@ class _BluetoothShareSheetState extends State<_BluetoothShareSheet> {
         'address': addr,
         'path': path,
       });
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _transferState = 'error';
-          _statusText = 'Failed to start transfer: $e';
+          _statusText = 'Could not start file transfer.';
         });
       }
     }

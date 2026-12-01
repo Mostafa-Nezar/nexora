@@ -460,8 +460,20 @@ class MainActivity : FlutterFragmentActivity() {
                                 val obexUuid = java.util.UUID.fromString("00001105-0000-1000-8000-00805F9B34FB")
                                 @SuppressLint("MissingPermission")
                                 socket = device.createRfcommSocketToServiceRecord(obexUuid)
+                                val connectDone = java.util.concurrent.atomic.AtomicBoolean(false)
+                                val watchdog = Thread {
+                                    try {
+                                        Thread.sleep(12000)
+                                        if (!connectDone.get()) {
+                                            try { socket?.close() } catch (_: Exception) {}
+                                        }
+                                    } catch (_: InterruptedException) {}
+                                }
+                                watchdog.start()
                                 @SuppressLint("MissingPermission")
                                 socket.connect()
+                                connectDone.set(true)
+                                watchdog.interrupt()
 
                                 val out = socket.outputStream
                                 val input = socket.inputStream

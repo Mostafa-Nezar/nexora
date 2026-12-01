@@ -293,7 +293,15 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _connectingDeviceId = null);
-        AppToast.error(context, 'Connection failed: $e');
+        final msg = e.toString().toLowerCase();
+        if (msg.contains('timed out') || msg.contains('fbp-code: 1')) {
+          AppToast.error(
+            context,
+            'Connection timed out. Make sure the device is nearby and ready to pair.',
+          );
+        } else {
+          AppToast.error(context, 'Could not connect to this device.');
+        }
       }
     }
   }
