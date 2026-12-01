@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:battery_plus/battery_plus.dart';
 import '../../core/theme/app_colors.dart';
 
@@ -170,13 +171,48 @@ class _BatteryScreenState extends State<BatteryScreen> {
                 ),
                 const SizedBox(height: 10),
                 _buildDetailTile(
-                  icon: Icons.health_and_safety_rounded,
+                  icon: Icons.shield,
                   title: 'Estimated Health',
                   value: _level >= 20 ? 'Good' : 'Low Battery — Charge Soon',
                   color: _level >= 20 ? Colors.greenAccent : Colors.redAccent,
                 ),
               ],
             ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: _isPowerSave
+                  ? Colors.orangeAccent.withValues(alpha: 0.4)
+                  : Colors.white.withValues(alpha: 0.1),
+            ),
+          ),
+          child: SwitchListTile(
+            secondary: Icon(
+              Icons.energy_savings_leaf_rounded,
+              color: _isPowerSave ? Colors.orangeAccent : Colors.white54,
+            ),
+            title: const Text(
+              'Battery Saver Mode',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              _isPowerSave ? 'Enabled' : 'Disabled',
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            value: _isPowerSave,
+            activeThumbColor: Colors.orangeAccent,
+            onChanged: (val) async {
+              setState(() => _isPowerSave = val);
+              const ch = MethodChannel('com.mostafanazar.nexora/bluetooth');
+              await ch.invokeMethod<bool>('setBatterySaver', {'enable': val});
+            },
+          ),
+        ),
+      ),
     );
   }
 

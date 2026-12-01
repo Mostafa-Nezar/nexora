@@ -63,7 +63,7 @@ class SmartToolsScreen extends StatelessWidget {
                     context: context,
                     title: 'Health Report',
                     subtitle: 'Battery, OS, Network',
-                    icon: Icons.health_and_safety,
+                    icon: Icons.shield,
                     bgColor: AppColors.scannerBg,
                     accentColor: AppColors.scannerAccent,
                     onTap: () => Navigator.push(

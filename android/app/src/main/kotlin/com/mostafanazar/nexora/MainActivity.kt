@@ -387,6 +387,21 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(false)
                         }
                     }
+                    "setBatterySaver" -> {
+                        val enable = call.argument<Boolean>("enable") ?: false
+                        try {
+                            val ok = android.provider.Settings.Global.putInt(
+                                contentResolver,
+                                "low_power",
+                                if (enable) 1 else 0
+                            )
+                            result.success(ok)
+                        } catch (_: SecurityException) {
+                            result.success(false)
+                        } catch (e: Exception) {
+                            result.error("BATTERY_SAVER_ERROR", e.localizedMessage ?: "Failed to toggle Battery Saver.", null)
+                        }
+                    }
                     "getBondedDevices" -> {
                         val adapter = bluetoothAdapter
                         if (adapter == null) {
