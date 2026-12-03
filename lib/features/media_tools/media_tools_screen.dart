@@ -30,7 +30,10 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
   File? _compressedImage;
   int? _compressedImageSize;
   String? _imageDimensions;
-  double _cropInset = 0;
+  double _cropLeft = 0;
+  double _cropTop = 0;
+  double _cropWidth = 1;
+  double _cropHeight = 1;
   int _rotation = 0;
   bool _flipHorizontal = false;
   int _maxImageWidth = 0;
@@ -92,7 +95,10 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
           _compressedImage = null;
           _compressedImageSize = null;
           _imageDimensions = null;
-          _cropInset = 0;
+          _cropLeft = 0;
+          _cropTop = 0;
+          _cropWidth = 1;
+          _cropHeight = 1;
           _rotation = 0;
           _flipHorizontal = false;
           _maxImageWidth = 0;
@@ -120,10 +126,10 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
           'outputPath': outPath,
           'quality': _quality.round(),
           'format': _selectedFormat,
-          'cropLeft': _cropInset,
-          'cropTop': _cropInset,
-          'cropWidth': 1 - (_cropInset * 2),
-          'cropHeight': 1 - (_cropInset * 2),
+          'cropLeft': _cropLeft,
+          'cropTop': _cropTop,
+          'cropWidth': _cropWidth,
+          'cropHeight': _cropHeight,
           'rotation': _rotation,
           'flipHorizontal': _flipHorizontal,
           'filter': _imageFilter,
@@ -288,18 +294,7 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
                 ),
                 if (_selectedImage != null) ...[
                   const SizedBox(height: 14),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 260),
-                      child: _buildImagePreview(),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Live preview — crop, rotation, flip, and filter update instantly.',
-                    style: TextStyle(color: Colors.white54, fontSize: 11),
-                  ),
+                  _buildCropStudio(),
                   const SizedBox(height: 10),
                   Text(
                     'Original Size: ${_formatBytes(_originalImageSize ?? 0)}',
@@ -351,16 +346,6 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
                     divisions: 18,
                     activeColor: const Color(0xFF14B8A6),
                     onChanged: (val) => setState(() => _quality = val),
-                  ),
-                  const Text('Crop', style: TextStyle(color: Colors.white70)),
-                  Slider(
-                    value: _cropInset,
-                    min: 0,
-                    max: 0.35,
-                    divisions: 7,
-                    activeColor: const Color(0xFF14B8A6),
-                    label: '${(_cropInset * 100).round()}% from each edge',
-                    onChanged: (value) => setState(() => _cropInset = value),
                   ),
                   Wrap(
                     spacing: 8,
@@ -538,6 +523,125 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
     );
   }
 
+  Widget _buildCropStudio() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            const Icon(Icons.crop_free_rounded, color: Colors.tealAccent, size: 18),
+            const SizedBox(width: 7),
+            const Text('Crop Studio', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            const Spacer(),
+            TextButton.icon(
+              onPressed: () => setState(() {
+                _cropLeft = 0;
+                _cropTop = 0;
+                _cropWidth = 1;
+                _cropHeight = 1;
+              }),
+              icon: const Icon(Icons.restart_alt_rounded, size: 16),
+              label: const Text('Reset'),
+              style: TextButton.styleFrom(foregroundColor: Colors.tealAccent),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Container(
+            width: 300,
+            height: 300,
+            decoration: BoxDecoration(
+              color: const Color(0xFF020617),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.35)),
+              boxShadow: [BoxShadow(color: Colors.tealAccent.withValues(alpha: 0.08), blurRadius: 24)],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final boxWidth = constraints.maxWidth;
+                final boxHeight = constraints.maxHeight;
+                final left = _cropLeft * boxWidth;
+                final top = _cropTop * boxHeight;
+                final width = _cropWidth * boxWidth;
+                final height = _cropHeight * boxHeight;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _buildImagePreview(),
+                    Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _CropShadePainter(Rect.fromLTWH(left, top, width, height))))),
+                    Positioned(
+                      left: left,
+                      top: top,
+                      width: width,
+                      height: height,
+                      child: GestureDetector(
+                        onPanUpdate: (details) => _moveCrop(details.delta, boxWidth, boxHeight),
+                        onScaleUpdate: (details) => _scaleCrop(details.scale, boxWidth, boxHeight),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.45), blurRadius: 4)],
+                          ),
+                          child: Stack(children: [
+                            const Positioned(top: 8, left: 0, right: 0, child: Center(child: Icon(Icons.open_with_rounded, color: Colors.white70, size: 18))),
+                            Positioned(
+                              right: -2,
+                              bottom: -2,
+                              child: GestureDetector(
+                                onPanUpdate: (details) => _resizeCrop(details.delta, boxWidth, boxHeight),
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: const BoxDecoration(color: Colors.tealAccent, shape: BoxShape.circle),
+                                  child: const Icon(Icons.drag_handle_rounded, color: Colors.black, size: 17),
+                                ),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 7),
+        const Center(child: Text('Drag the frame to move • drag the teal handle to resize • pinch to zoom', style: TextStyle(color: Colors.white54, fontSize: 11))),
+      ],
+    );
+  }
+
+  void _moveCrop(Offset delta, double boxWidth, double boxHeight) {
+    setState(() {
+      _cropLeft = (_cropLeft + (delta.dx / boxWidth)).clamp(0.0, 1 - _cropWidth).toDouble();
+      _cropTop = (_cropTop + (delta.dy / boxHeight)).clamp(0.0, 1 - _cropHeight).toDouble();
+    });
+  }
+
+  void _resizeCrop(Offset delta, double boxWidth, double boxHeight) {
+    setState(() {
+      _cropWidth = (_cropWidth + (delta.dx / boxWidth)).clamp(0.12, 1 - _cropLeft).toDouble();
+      _cropHeight = (_cropHeight + (delta.dy / boxHeight)).clamp(0.12, 1 - _cropTop).toDouble();
+    });
+  }
+
+  void _scaleCrop(double scale, double boxWidth, double boxHeight) {
+    if (scale == 1) return;
+    final centerX = _cropLeft + (_cropWidth / 2);
+    final centerY = _cropTop + (_cropHeight / 2);
+    setState(() {
+      _cropWidth = (_cropWidth / scale).clamp(0.12, 1.0).toDouble();
+      _cropHeight = (_cropHeight / scale).clamp(0.12, 1.0).toDouble();
+      _cropLeft = (centerX - (_cropWidth / 2)).clamp(0.0, 1 - _cropWidth).toDouble();
+      _cropTop = (centerY - (_cropHeight / 2)).clamp(0.0, 1 - _cropHeight).toDouble();
+    });
+  }
+
   Widget _buildImagePreview() {
     final source = _selectedImage!;
     final filter = switch (_imageFilter) {
@@ -572,16 +676,6 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
     }
     if (quarterTurns != 0) preview = RotatedBox(quarterTurns: quarterTurns, child: preview);
     if (filter != null) preview = ColorFiltered(colorFilter: filter, child: preview);
-    if (_cropInset > 0) {
-      preview = ClipRect(
-        child: Align(
-          alignment: Alignment.center,
-          widthFactor: 1 - (_cropInset * 2),
-          heightFactor: 1 - (_cropInset * 2),
-          child: preview,
-        ),
-      );
-    }
     return preview;
   }
 
@@ -732,4 +826,31 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
       ),
     );
   }
+}
+
+class _CropShadePainter extends CustomPainter {
+  final Rect cropRect;
+
+  const _CropShadePainter(this.cropRect);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final shade = Paint()..color = Colors.black.withValues(alpha: 0.58);
+    final full = Path()..addRect(Offset.zero & size);
+    final cutout = Path()..addRect(cropRect);
+    canvas.drawPath(Path.combine(PathOperation.difference, full, cutout), shade);
+
+    final grid = Paint()
+      ..color = Colors.white.withValues(alpha: 0.38)
+      ..strokeWidth = 1;
+    for (var i = 1; i < 3; i++) {
+      final dx = cropRect.left + (cropRect.width * i / 3);
+      final dy = cropRect.top + (cropRect.height * i / 3);
+      canvas.drawLine(Offset(dx, cropRect.top), Offset(dx, cropRect.bottom), grid);
+      canvas.drawLine(Offset(cropRect.left, dy), Offset(cropRect.right, dy), grid);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CropShadePainter oldDelegate) => oldDelegate.cropRect != cropRect;
 }

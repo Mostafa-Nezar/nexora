@@ -309,16 +309,22 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       if (mounted) AppToast.error(context, 'Selected file has no local path.');
       return;
     }
-    final targetFile = validFiles.first;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0F172A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => _BluetoothShareSheet(file: targetFile),
-    );
+    try {
+      const btChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
+      await btChannel.invokeMethod('shareViaBluetooth', {
+        'paths': validFiles.map((file) => file.path!).toList(),
+      });
+      if (mounted) {
+        AppToast.success(
+          context,
+          validFiles.length == 1
+              ? 'Choose a Bluetooth device to send ${validFiles.first.name}.'
+              : 'Choose a Bluetooth device to send ${validFiles.length} files.',
+        );
+      }
+    } catch (e) {
+      if (mounted) AppToast.error(context, 'Could not start Bluetooth sharing: $e');
+    }
   }
 
   void _removeFile(PlatformFile file) {
