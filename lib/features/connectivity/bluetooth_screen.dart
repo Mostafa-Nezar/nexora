@@ -41,6 +41,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
   bool _isScanning = false;
   bool _isClassicScanning = false;
   BluetoothDevice? _connectedDevice;
+  String? _systemConnectedAddress;
   List<BluetoothService> _discoveredServices = [];
   String? _connectingDeviceId;
 
@@ -150,11 +151,28 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
           } else if (eventType == 'discovery_finished') {
             setState(() => _isClassicScanning = false);
           } else if (eventType == 'bond_state_changed') {
+            final address = (event['address'] as String?) ?? '';
             final bondState = event['bondState'] as int?;
             if (bondState == 12) {
               // BluetoothDevice.BOND_BONDED == 12
+              _markSystemConnected(address);
               _loadSystemDevices();
               AppToast.success(context, 'Device paired successfully');
+            } else if (bondState == 10 &&
+                _sameAddress(_connectingDeviceId, address)) {
+              setState(() => _connectingDeviceId = null);
+              AppToast.error(context, 'Pairing was cancelled or not accepted.');
+            }
+          } else if (eventType == 'acl_connected') {
+            _markSystemConnected((event['address'] as String?) ?? '');
+          } else if (eventType == 'acl_disconnected') {
+            final address = (event['address'] as String?) ?? '';
+            if (_sameAddress(_systemConnectedAddress, address)) {
+              setState(() {
+                _systemConnectedAddress = null;
+                _connectedDevice = null;
+                _discoveredServices = [];
+              });
             }
           }
         });
@@ -245,6 +263,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
       final res = await _btChannel.invokeMethod<String>('pairDevice', {'address': device.address});
       if (!mounted) return;
       if (res == 'already_bonded') {
+        _markSystemConnected(device.address);
         AppToast.success(context, '${device.name.isNotEmpty ? device.name : device.address} is already paired');
         _loadSystemDevices();
       } else if (res == 'pairing_started') {
@@ -279,6 +298,30 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
         await _stopScan();
       }
 
+      // On Android this screen's Connect button is an OS-level Bluetooth
+      // pairing request.  BLE/GATT is a separate, device-specific protocol
+      // and must not be required just to pair with a nearby phone/device.
+      if (!kIsWeb && Platform.isAndroid) {
+        final result = await _btChannel.invokeMethod<String>('pairDevice', {
+          'address': device.remoteId.str,
+        });
+        if (!mounted) return;
+        if (result == 'already_bonded') {
+          _markSystemConnected(device.remoteId.str);
+          AppToast.success(context, 'Connected to ${_deviceName(device)}');
+          return;
+        }
+        if (result == 'pairing_started') {
+          // The system pairing dialog is now visible.  Completion is handled
+          // by ACTION_BOND_STATE_CHANGED from the native event channel.
+          return;
+        }
+        throw PlatformException(
+          code: 'PAIR_FAILED',
+          message: 'Could not initiate pairing.',
+        );
+      }
+
       await device.connect(timeout: const Duration(seconds: 15));
       final services = await device.discoverServices();
 
@@ -304,6 +347,39 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
         }
       }
     }
+  }
+
+  bool _sameAddress(String? first, String? second) =>
+      first != null && second != null && first.toUpperCase() == second.toUpperCase();
+
+  String _deviceName(BluetoothDevice device) =>
+      device.platformName.isNotEmpty ? device.platformName : 'Device';
+
+  void _markSystemConnected(String address) {
+    if (address.isEmpty || !mounted) return;
+    final scanMatch = _scanResults.where(
+      (result) => _sameAddress(result.device.remoteId.str, address),
+    );
+    setState(() {
+      _systemConnectedAddress = address;
+      _connectedDevice = scanMatch.isNotEmpty ? scanMatch.first.device : null;
+      // Pairing is not a BLE/GATT session, so there are no GATT services to inspect.
+      _discoveredServices = [];
+      _connectingDeviceId = null;
+
+      final classicIndex = _classicDevices.indexWhere(
+        (device) => _sameAddress(device.address, address),
+      );
+      if (classicIndex >= 0) {
+        final device = _classicDevices[classicIndex];
+        _classicDevices[classicIndex] = _ClassicDevice(
+          name: device.name,
+          address: device.address,
+          rssi: device.rssi,
+          bonded: true,
+        );
+      }
+    });
   }
 
   Future<void> _disconnectDevice(BluetoothDevice device) async {
@@ -528,7 +604,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
 
   Widget _buildPairedDeviceTile(BluetoothDevice device) {
     final name = device.platformName.isNotEmpty ? device.platformName : 'Unknown / Hidden Device';
-    final isConnected = _connectedDevice?.remoteId == device.remoteId;
+    final isConnected = _sameAddress(_systemConnectedAddress, device.remoteId.str);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -580,7 +656,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
   Widget _buildScanResultCard(ScanResult r) {
     final name = r.device.platformName.isNotEmpty ? r.device.platformName : (r.advertisementData.advName.isNotEmpty ? r.advertisementData.advName : 'Unknown BLE Device');
     final rssi = r.rssi;
-    final isConnected = _connectedDevice?.remoteId == r.device.remoteId;
+    final isConnected = _sameAddress(_systemConnectedAddress, r.device.remoteId.str);
 
     Color signalColor = Colors.greenAccent;
     if (rssi < -80) {
@@ -854,6 +930,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
 
   Widget _buildClassicDeviceCard(_ClassicDevice device) {
     final name = device.name.isNotEmpty ? device.name : 'Unknown Classic Device';
+    final isConnected = _sameAddress(_systemConnectedAddress, device.address);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
@@ -913,7 +990,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
             ),
           ),
           ElevatedButton(
-            onPressed: () => _pairClassicDevice(device),
+            onPressed: isConnected ? null : () => _pairClassicDevice(device),
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.cyanAccent.withValues(alpha: 0.2),
               foregroundColor: Colors.cyanAccent,
@@ -921,7 +998,7 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            child: Text(device.bonded ? 'Paired' : 'Pair'),
+            child: Text(isConnected ? 'Connected' : (device.bonded ? 'Paired' : 'Pair')),
           ),
         ],
       ),

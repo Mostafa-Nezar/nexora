@@ -94,6 +94,14 @@ class _FileManagerScreenState extends State<FileManagerScreen>
     final extController = TextEditingController(text: 'txt');
     final contentController = TextEditingController();
 
+    void disposeDialogControllersAfterFrame() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        nameController.dispose();
+        extController.dispose();
+        contentController.dispose();
+      });
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -191,21 +199,22 @@ class _FileManagerScreenState extends State<FileManagerScreen>
     );
 
     if (confirmed != true) {
-      nameController.dispose();
-      extController.dispose();
-      contentController.dispose();
+      disposeDialogControllersAfterFrame();
       return;
     }
 
     final rawName = nameController.text.trim();
     final rawExt = extController.text.trim().replaceFirst(RegExp(r'^\.+'), '');
     final content = contentController.text;
-    nameController.dispose();
-    extController.dispose();
-    contentController.dispose();
+    disposeDialogControllersAfterFrame();
+
+    // Let the dialog route finish removing its inherited widgets before the
+    // file operation or a SnackBar updates the underlying screen.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
 
     if (rawName.isEmpty) {
-      if (mounted) AppToast.error(context, 'Please enter a file name.');
+      AppToast.error(context, 'Please enter a file name.');
       return;
     }
 
@@ -214,18 +223,16 @@ class _FileManagerScreenState extends State<FileManagerScreen>
         : '$rawName.$rawExt';
 
     try {
-      Directory dir = await _getTargetDirectory();
-      File file = File('${dir.path}/$fileName');
-      bool usedFallback = false;
-      try {
-        await file.writeAsString(content);
-      } catch (_) {
-        // Fallback to app documents directory if public Download is restricted
-        usedFallback = true;
-        dir = await getApplicationDocumentsDirectory();
-        file = File('${dir.path}/$fileName');
-        await file.writeAsString(content);
+      // Always create the working copy in app storage first. Direct writes to
+      // /storage/emulated/0/Download are blocked by Scoped Storage on modern
+      // Android devices.
+      final appDocDir = await getApplicationDocumentsDirectory();
+      final dir = Directory('${appDocDir.path}${Platform.pathSeparator}nexora');
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
       }
+      final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+      await file.writeAsString(content);
 
       final fileSize = await file.length();
       final platformFile = PlatformFile(
@@ -234,8 +241,14 @@ class _FileManagerScreenState extends State<FileManagerScreen>
         size: fileSize,
       );
 
-      if (usedFallback) {
-        await _syncToDeviceFiles(file);
+      if (Platform.isAndroid) {
+        // MediaStore owns the public Downloads collection and creates
+        // Downloads/nexora on the first successful insert.
+        const deviceChannel = MethodChannel('com.mostafanazar.nexora/bluetooth');
+        await deviceChannel.invokeMethod('publishFileToDownloads', {
+          'sourcePath': file.path,
+          'fileName': fileName,
+        });
       }
 
       HapticFeedback.lightImpact();
@@ -243,10 +256,16 @@ class _FileManagerScreenState extends State<FileManagerScreen>
         setState(() {
           _pickedFiles.insert(0, platformFile);
         });
-        AppToast.success(context, 'Created: $fileName');
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) AppToast.success(context, 'Created: $fileName');
+        });
       }
     } catch (e) {
-      if (mounted) AppToast.error(context, 'Failed to create file: $e');
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) AppToast.error(context, 'Failed to create file: $e');
+        });
+      }
     }
   }
 

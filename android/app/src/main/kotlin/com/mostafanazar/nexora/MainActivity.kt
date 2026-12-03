@@ -6,17 +6,28 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -27,6 +38,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 
 class MainActivity : FlutterFragmentActivity() {
     private val channelName = "com.mostafanazar.nexora/device"
@@ -88,6 +100,29 @@ class MainActivity : FlutterFragmentActivity() {
                                 "event" to "bond_state_changed",
                                 "address" to device.address,
                                 "bondState" to bondState
+                            )
+                        )
+                    }
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED,
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (device != null) {
+                        val name = try { device.name } catch (_: SecurityException) { null }
+                        btEventSink?.success(
+                            mapOf(
+                                "event" to if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED) {
+                                    "acl_connected"
+                                } else {
+                                    "acl_disconnected"
+                                },
+                                "address" to device.address,
+                                "name" to (name ?: "")
                             )
                         )
                     }
@@ -181,6 +216,104 @@ class MainActivity : FlutterFragmentActivity() {
                             )
                         } catch (e: Exception) {
                             result.error("COMPRESS_ERROR", e.localizedMessage ?: "Failed to compress image.", null)
+                        }
+                    }
+                    "editImage" -> {
+                        val path = call.argument<String>("path")
+                        val outputPath = call.argument<String>("outputPath")
+                        if (path.isNullOrEmpty() || outputPath.isNullOrEmpty()) {
+                            result.error("INVALID_ARGS", "Missing image path or output path.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            var bitmap = BitmapFactory.decodeFile(path)
+                                ?: throw IllegalArgumentException("Could not decode image file.")
+                            val left = (call.argument<Double>("cropLeft") ?: 0.0).coerceIn(0.0, 1.0)
+                            val top = (call.argument<Double>("cropTop") ?: 0.0).coerceIn(0.0, 1.0)
+                            val widthFraction = (call.argument<Double>("cropWidth") ?: 1.0).coerceIn(0.05, 1.0)
+                            val heightFraction = (call.argument<Double>("cropHeight") ?: 1.0).coerceIn(0.05, 1.0)
+                            val cropX = (bitmap.width * left).toInt().coerceIn(0, bitmap.width - 1)
+                            val cropY = (bitmap.height * top).toInt().coerceIn(0, bitmap.height - 1)
+                            val cropWidth = (bitmap.width * widthFraction).toInt().coerceIn(1, bitmap.width - cropX)
+                            val cropHeight = (bitmap.height * heightFraction).toInt().coerceIn(1, bitmap.height - cropY)
+                            bitmap = Bitmap.createBitmap(bitmap, cropX, cropY, cropWidth, cropHeight)
+
+                            val rotation = call.argument<Int>("rotation") ?: 0
+                            val flipHorizontal = call.argument<Boolean>("flipHorizontal") ?: false
+                            if (rotation % 360 != 0 || flipHorizontal) {
+                                val matrix = Matrix().apply {
+                                    if (flipHorizontal) postScale(-1f, 1f)
+                                    if (rotation % 360 != 0) postRotate(rotation.toFloat())
+                                }
+                                bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+                            }
+
+                            val maxWidth = call.argument<Int>("maxWidth") ?: bitmap.width
+                            if (maxWidth in 1 until bitmap.width) {
+                                val scaledHeight = (bitmap.height * (maxWidth.toDouble() / bitmap.width)).toInt().coerceAtLeast(1)
+                                bitmap = Bitmap.createScaledBitmap(bitmap, maxWidth, scaledHeight, true)
+                            }
+
+                            val filter = call.argument<String>("filter") ?: "none"
+                            val colorMatrix = when (filter) {
+                                "grayscale" -> ColorMatrix().apply { setSaturation(0f) }
+                                "sepia" -> ColorMatrix(floatArrayOf(
+                                    0.393f, 0.769f, 0.189f, 0f, 0f,
+                                    0.349f, 0.686f, 0.168f, 0f, 0f,
+                                    0.272f, 0.534f, 0.131f, 0f, 0f,
+                                    0f, 0f, 0f, 1f, 0f
+                                ))
+                                "highContrast" -> ColorMatrix(floatArrayOf(
+                                    1.35f, 0f, 0f, 0f, -32f,
+                                    0f, 1.35f, 0f, 0f, -32f,
+                                    0f, 0f, 1.35f, 0f, -32f,
+                                    0f, 0f, 0f, 1f, 0f
+                                ))
+                                else -> null
+                            }
+                            if (colorMatrix != null) {
+                                val filtered = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                                Canvas(filtered).drawBitmap(bitmap, 0f, 0f, Paint().apply {
+                                    colorFilter = ColorMatrixColorFilter(colorMatrix)
+                                })
+                                bitmap = filtered
+                            }
+
+                            val format = call.argument<String>("format") ?: "jpeg"
+                            val quality = (call.argument<Int>("quality") ?: 90).coerceIn(1, 100)
+                            val compressFormat = when (format.lowercase()) {
+                                "png" -> Bitmap.CompressFormat.PNG
+                                "webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    Bitmap.CompressFormat.WEBP_LOSSY
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    Bitmap.CompressFormat.WEBP
+                                }
+                                else -> Bitmap.CompressFormat.JPEG
+                            }
+                            val outFile = File(outputPath)
+                            outFile.parentFile?.mkdirs()
+                            FileOutputStream(outFile).use { bitmap.compress(compressFormat, quality, it) }
+                            result.success(mapOf("path" to outFile.absolutePath, "size" to outFile.length(), "width" to bitmap.width, "height" to bitmap.height))
+                        } catch (e: Exception) {
+                            result.error("IMAGE_EDIT_ERROR", e.localizedMessage ?: "Failed to edit image.", null)
+                        }
+                    }
+                    "trimMedia" -> {
+                        val inputPath = call.argument<String>("inputPath")
+                        val outputPath = call.argument<String>("outputPath")
+                        val startMs = call.argument<Long>("startMs") ?: 0L
+                        val endMs = call.argument<Long>("endMs") ?: 0L
+                        val audioOnly = call.argument<Boolean>("audioOnly") ?: false
+                        if (inputPath.isNullOrEmpty() || outputPath.isNullOrEmpty() || endMs <= startMs) {
+                            result.error("INVALID_ARGS", "Invalid media trim arguments.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            trimMediaFile(inputPath, outputPath, startMs * 1000, endMs * 1000, audioOnly)
+                            result.success(mapOf("path" to outputPath, "size" to File(outputPath).length()))
+                        } catch (e: Exception) {
+                            result.error("MEDIA_TRIM_ERROR", e.localizedMessage ?: "Could not process media.", null)
                         }
                     }
                     "getMediaMetadata" -> {
@@ -371,6 +504,56 @@ class MainActivity : FlutterFragmentActivity() {
                             null
                         )
                         result.success(true)
+                    }
+                    "publishFileToDownloads" -> {
+                        val sourcePath = call.argument<String>("sourcePath")
+                        val fileName = call.argument<String>("fileName")
+                        if (sourcePath.isNullOrEmpty() || fileName.isNullOrEmpty()) {
+                            result.error("INVALID_ARGS", "Missing sourcePath or fileName.", null)
+                            return@setMethodCallHandler
+                        }
+                        val sourceFile = File(sourcePath)
+                        if (!sourceFile.exists()) {
+                            result.error("FILE_NOT_FOUND", "Source file does not exist.", null)
+                            return@setMethodCallHandler
+                        }
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                            result.error("UNSUPPORTED_STORAGE", "Saving to public Downloads requires Android 10 or later.", null)
+                            return@setMethodCallHandler
+                        }
+
+                        var uri: android.net.Uri? = null
+                        try {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                                put(
+                                    MediaStore.Downloads.RELATIVE_PATH,
+                                    "${Environment.DIRECTORY_DOWNLOADS}/nexora"
+                                )
+                                put(MediaStore.Downloads.IS_PENDING, 1)
+                            }
+                            uri = contentResolver.insert(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                values
+                            ) ?: throw IllegalStateException("Could not create the Downloads entry.")
+                            contentResolver.openOutputStream(uri!!)?.use { output ->
+                                sourceFile.inputStream().use { input -> input.copyTo(output) }
+                            } ?: throw IllegalStateException("Could not open the Downloads file.")
+                            values.clear()
+                            values.put(MediaStore.Downloads.IS_PENDING, 0)
+                            contentResolver.update(uri!!, values, null, null)
+                            result.success(uri.toString())
+                        } catch (e: Exception) {
+                            try {
+                                uri?.let { contentResolver.delete(it, null, null) }
+                            } catch (_: Exception) {}
+                            result.error(
+                                "DOWNLOAD_PUBLISH_ERROR",
+                                e.localizedMessage ?: "Failed to save the file to Downloads.",
+                                null
+                            )
+                        }
                     }
                     "enableBluetooth" -> {
                         val adapter = bluetoothAdapter
@@ -577,12 +760,58 @@ class MainActivity : FlutterFragmentActivity() {
         return perms
     }
 
+    private fun trimMediaFile(inputPath: String, outputPath: String, startUs: Long, endUs: Long, audioOnly: Boolean) {
+        val extractor = MediaExtractor()
+        val muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            extractor.setDataSource(inputPath)
+            val trackMap = mutableMapOf<Int, Int>()
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/") || (!audioOnly && mime.startsWith("video/"))) {
+                    trackMap[index] = muxer.addTrack(format)
+                }
+            }
+            if (trackMap.isEmpty()) throw IllegalArgumentException("No compatible media tracks found.")
+            muxer.start()
+            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val info = android.media.MediaCodec.BufferInfo()
+            trackMap.forEach { (inputTrack, outputTrack) ->
+                val trackExtractor = MediaExtractor()
+                try {
+                    trackExtractor.setDataSource(inputPath)
+                    trackExtractor.selectTrack(inputTrack)
+                    trackExtractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    while (true) {
+                        val sampleTime = trackExtractor.sampleTime
+                        if (sampleTime < 0 || sampleTime > endUs) break
+                        buffer.clear()
+                        val size = trackExtractor.readSampleData(buffer, 0)
+                        if (size < 0) break
+                        info.set(0, size, (sampleTime - startUs).coerceAtLeast(0L), trackExtractor.sampleFlags)
+                        muxer.writeSampleData(outputTrack, buffer, info)
+                        trackExtractor.advance()
+                    }
+                } finally {
+                    trackExtractor.release()
+                }
+            }
+        } finally {
+            try { muxer.stop() } catch (_: Exception) {}
+            try { muxer.release() } catch (_: Exception) {}
+            extractor.release()
+        }
+    }
+
     private fun registerBtReceiver() {
         if (!btReceiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(BluetoothDevice.ACTION_FOUND)
                 addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
                 addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(btReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
