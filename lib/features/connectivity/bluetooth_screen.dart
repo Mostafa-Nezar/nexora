@@ -423,7 +423,22 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
     final uniqueClassic = _classicDevices
         .where((d) => !bleIds.contains(d.address.toUpperCase()))
         .toList();
-    final totalDiscovered = _scanResults.length + uniqueClassic.length;
+    final sortedScanResults = List<ScanResult>.from(_scanResults)
+      ..sort((a, b) {
+        final aInfo = _resolveBleInfo(a);
+        final bInfo = _resolveBleInfo(b);
+        final tierCmp = aInfo.sortTier.compareTo(bInfo.sortTier);
+        if (tierCmp != 0) return tierCmp;
+        return b.rssi.compareTo(a.rssi);
+      });
+    final sortedClassic = List<_ClassicDevice>.from(uniqueClassic)
+      ..sort((a, b) {
+        final aNamed = a.name.isNotEmpty ? 0 : 1;
+        final bNamed = b.name.isNotEmpty ? 0 : 1;
+        if (aNamed != bNamed) return aNamed.compareTo(bNamed);
+        return b.rssi.compareTo(a.rssi);
+      });
+    final totalDiscovered = sortedScanResults.length + sortedClassic.length;
 
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
@@ -481,8 +496,9 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
           else if (totalDiscovered == 0)
             _buildEmptyState()
           else ...[
-            ..._scanResults.map((result) => _buildScanResultCard(result)),
-            ...uniqueClassic.map((device) => _buildClassicDeviceCard(device)),
+            ...sortedClassic.where((d) => d.name.isNotEmpty).map((device) => _buildClassicDeviceCard(device)),
+            ...sortedScanResults.map((result) => _buildScanResultCard(result)),
+            ...sortedClassic.where((d) => d.name.isEmpty).map((device) => _buildClassicDeviceCard(device)),
           ],
         ],
       ),
@@ -660,16 +676,92 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
     );
   }
 
-  Widget _buildScanResultCard(ScanResult r) {
+  ({String name, int sortTier}) _resolveBleInfo(ScanResult r) {
     final classicMatch = _classicDevices.where(
       (device) => _sameAddress(device.address, r.device.remoteId.str),
     );
     final classicName = classicMatch.isNotEmpty ? classicMatch.first.name : '';
-    final name = r.device.platformName.isNotEmpty
-        ? r.device.platformName
-        : (r.advertisementData.advName.isNotEmpty
-            ? r.advertisementData.advName
-            : (classicName.isNotEmpty ? classicName : 'Unnamed BLE Device'));
+    if (r.device.platformName.isNotEmpty) {
+      return (name: r.device.platformName, sortTier: 0);
+    }
+    if (r.advertisementData.advName.isNotEmpty) {
+      return (name: r.advertisementData.advName, sortTier: 0);
+    }
+    if (classicName.isNotEmpty) {
+      return (name: classicName, sortTier: 0);
+    }
+
+    final mfg = r.advertisementData.manufacturerData;
+    if (mfg.isNotEmpty) {
+      if (mfg.containsKey(0x004C)) {
+        return (name: _describeAppleContinuity(mfg[0x004C]!), sortTier: 1);
+      }
+      const knownVendors = <int, String>{
+        0x0075: 'Samsung BLE Device',
+        0x00E0: 'Google BLE Device',
+        0x0006: 'Microsoft BLE Device',
+        0x038F: 'Xiaomi BLE Device',
+        0x0157: 'Huawei BLE Device',
+        0x0059: 'Nordic BLE Device',
+        0x0046: 'MediaTek BLE Device',
+        0x0057: 'Harman / JBL BLE Device',
+        0x000A: 'Qualcomm BLE Device',
+        0x000D: 'Texas Instruments BLE',
+        0x000F: 'Broadcom BLE Device',
+        0x0087: 'Garmin BLE Device',
+        0x0131: 'Cypress BLE Device',
+        0x02E5: 'Espressif BLE Device',
+      };
+      for (final companyId in mfg.keys) {
+        final vendorName = knownVendors[companyId];
+        if (vendorName != null) {
+          return (name: vendorName, sortTier: 1);
+        }
+      }
+      final firstId = mfg.keys.first.toRadixString(16).toUpperCase().padLeft(4, '0');
+      return (name: 'BLE Device (0x$firstId)', sortTier: 1);
+    }
+
+    for (final uuid in r.advertisementData.serviceUuids) {
+      final short = uuid.str.toLowerCase();
+      if (short == 'fe2c') return (name: 'Google Fast Pair Device', sortTier: 1);
+      if (short == 'fe9f') return (name: 'Google Nearby Device', sortTier: 1);
+      if (short == 'fd6f') return (name: 'Exposure Notification Beacon', sortTier: 1);
+      if (short == '1812') return (name: 'BLE HID (Keyboard / Mouse)', sortTier: 1);
+      if (short == '180d') return (name: 'BLE Heart Rate Sensor', sortTier: 1);
+    }
+
+    return (name: 'Unnamed BLE Device', sortTier: 2);
+  }
+
+  String _describeAppleContinuity(List<int> payload) {
+    if (payload.isEmpty) return 'Apple BLE Device';
+    switch (payload[0]) {
+      case 0x10:
+        return 'Apple Device (iPhone / iPad / Mac)';
+      case 0x07:
+        return 'Apple Audio (AirPods / Beats)';
+      case 0x09:
+      case 0x0A:
+        return 'Apple AirPlay Device';
+      case 0x12:
+        return 'Apple Find My / AirTag';
+      case 0x05:
+        return 'Apple AirDrop';
+      case 0x0C:
+        return 'Apple Handoff';
+      case 0x02:
+        return 'Apple iBeacon';
+      case 0x0F:
+        return 'Apple Nearby Action';
+      default:
+        return 'Apple BLE Device';
+    }
+  }
+
+  Widget _buildScanResultCard(ScanResult r) {
+    final resolved = _resolveBleInfo(r);
+    final name = resolved.name;
     final rssi = r.rssi;
     final isConnected = _sameAddress(_systemConnectedAddress, r.device.remoteId.str);
 
