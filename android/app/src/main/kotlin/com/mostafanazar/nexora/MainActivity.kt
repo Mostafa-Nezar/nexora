@@ -68,7 +68,8 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
                     if (device != null) {
-                        val name = try { device.name } catch (_: SecurityException) { null }
+                        val name = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)
+                            ?: try { device.name } catch (_: SecurityException) { null }
                         val bonded = try { device.bondState == BluetoothDevice.BOND_BONDED } catch (_: SecurityException) { false }
                         val deviceType = try { device.type } catch (_: SecurityException) { BluetoothDevice.DEVICE_TYPE_UNKNOWN }
                         btEventSink?.success(
@@ -85,6 +86,27 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
                     btEventSink?.success(mapOf("event" to "discovery_finished"))
+                }
+                BluetoothDevice.ACTION_NAME_CHANGED -> {
+                    val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (device != null) {
+                        val name = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)
+                            ?: try { device.name } catch (_: SecurityException) { null }
+                        btEventSink?.success(
+                            mapOf(
+                                "event" to "device_found",
+                                "name" to (name ?: ""),
+                                "address" to device.address,
+                                "rssi" to Short.MIN_VALUE.toInt(),
+                                "bonded" to (device.bondState == BluetoothDevice.BOND_BONDED)
+                            )
+                        )
+                    }
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
                     val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -302,8 +324,10 @@ class MainActivity : FlutterFragmentActivity() {
                     "trimMedia" -> {
                         val inputPath = call.argument<String>("inputPath")
                         val outputPath = call.argument<String>("outputPath")
-                        val startMs = call.argument<Long>("startMs") ?: 0L
-                        val endMs = call.argument<Long>("endMs") ?: 0L
+                        // StandardMessageCodec sends small Dart ints as Integer,
+                        // so accept any Number before converting to milliseconds.
+                        val startMs = (call.argument<Number>("startMs") ?: 0).toLong()
+                        val endMs = (call.argument<Number>("endMs") ?: 0).toLong()
                         val audioOnly = call.argument<Boolean>("audioOnly") ?: false
                         if (inputPath.isNullOrEmpty() || outputPath.isNullOrEmpty() || endMs <= startMs) {
                             result.error("INVALID_ARGS", "Invalid media trim arguments.", null)
@@ -314,6 +338,19 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(mapOf("path" to outputPath, "size" to File(outputPath).length()))
                         } catch (e: Exception) {
                             result.error("MEDIA_TRIM_ERROR", e.localizedMessage ?: "Could not process media.", null)
+                        }
+                    }
+                    "extractVideoFrames" -> {
+                        val path = call.argument<String>("path")
+                        val count = (call.argument<Number>("count") ?: 8).toInt().coerceIn(4, 12)
+                        if (path.isNullOrEmpty()) {
+                            result.error("INVALID_ARGS", "Missing video path.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            result.success(extractVideoFrames(path, count))
+                        } catch (e: Exception) {
+                            result.error("FRAME_EXTRACTION_ERROR", e.localizedMessage ?: "Could not create video thumbnails.", null)
                         }
                     }
                     "getMediaMetadata" -> {
@@ -770,6 +807,9 @@ class MainActivity : FlutterFragmentActivity() {
                 val format = extractor.getTrackFormat(index)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
                 if (mime.startsWith("audio/") || (!audioOnly && mime.startsWith("video/"))) {
+                    if (audioOnly && mime != "audio/mp4a-latm") {
+                        throw IllegalArgumentException("Lightweight audio trim supports AAC/M4A audio only.")
+                    }
                     trackMap[index] = muxer.addTrack(format)
                 }
             }
@@ -804,12 +844,36 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun extractVideoFrames(path: String, count: Int): List<String> {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(path)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: throw IllegalArgumentException("Video duration is unavailable.")
+            val frameDir = File(cacheDir, "video_frames").apply { mkdirs() }
+            val token = System.currentTimeMillis()
+            return buildList {
+                for (index in 0 until count) {
+                    val timeUs = (durationMs * 1000L * index / (count - 1).coerceAtLeast(1))
+                    val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                    val output = File(frameDir, "${token}_$index.jpg")
+                    FileOutputStream(output).use { frame.compress(Bitmap.CompressFormat.JPEG, 72, it) }
+                    add(output.absolutePath)
+                    frame.recycle()
+                }
+            }
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
+    }
+
     private fun registerBtReceiver() {
         if (!btReceiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(BluetoothDevice.ACTION_FOUND)
                 addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
                 addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_NAME_CHANGED)
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
                 addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             }

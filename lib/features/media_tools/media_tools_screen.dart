@@ -45,6 +45,7 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
   bool _isProcessingVideo = false;
   double _videoStart = 0;
   double _videoEnd = 0;
+  List<File> _videoFrames = [];
 
   // Audio tools state
   PlatformFile? _selectedAudio;
@@ -173,7 +174,7 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: audio
-            ? const ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'flac']
+            ? const ['m4a', 'aac', 'mp4']
             : const ['mp4', 'mov', 'mkv', 'webm', '3gp'],
       );
       if (result == null || result.files.isEmpty || result.files.first.path == null) {
@@ -197,8 +198,18 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
             _videoMetadata = meta;
             _videoStart = 0;
             _videoEnd = duration;
+            _videoFrames = [];
           }
         });
+        if (!audio) {
+          final paths = await _deviceChannel.invokeMethod<List<dynamic>>(
+            'extractVideoFrames',
+            {'path': picked.path, 'count': 8},
+          );
+          if (mounted && paths != null) {
+            setState(() => _videoFrames = paths.map((path) => File(path.toString())).toList());
+          }
+        }
       }
     } catch (e) {
       if (mounted) AppToast.error(context, 'Could not inspect media: $e');
@@ -245,12 +256,19 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
       }
       if (mounted) AppToast.success(context, 'Saved to Download/nexora');
     } catch (e) {
-      if (mounted) AppToast.error(context, 'Could not process media: $e');
+      if (mounted) AppToast.error(context, _mediaErrorMessage(e));
     } finally {
       if (mounted) setState(() {
         if (audio) _isProcessingAudio = false; else _isProcessingVideo = false;
       });
     }
+  }
+
+  String _mediaErrorMessage(Object error) {
+    if (error is PlatformException && error.message != null) {
+      return error.message!;
+    }
+    return 'Could not process this media file.';
   }
 
   @override
@@ -473,6 +491,43 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
                 ),
                 if (_selectedVideo != null) ...[
                   const SizedBox(height: 14),
+                  if (_videoFrames.isNotEmpty) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: Image.file(_videoFrames.first, width: double.infinity, fit: BoxFit.cover),
+                          ),
+                          Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.58),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white54),
+                            ),
+                            child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
+                          ),
+                          Positioned(
+                            left: 10,
+                            bottom: 9,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(6)),
+                              child: Text(
+                                _formatDuration(((_videoMetadata?['durationMs'] as num?)?.toInt() ?? 0)),
+                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   _metaRow('File', _selectedVideo!.name),
                   _metaRow('Size', _formatBytes(_selectedVideo!.size)),
                   if (_videoMetadata != null) ...[
@@ -493,6 +548,26 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
                       ),
                     if (_videoMetadata!['mimeType'] != null)
                       _metaRow('Format', '${_videoMetadata!['mimeType']}'),
+                  ],
+                  if (_videoFrames.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    const Text('Timeline', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 62,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _videoFrames.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 4),
+                        itemBuilder: (_, index) => ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: Image.file(_videoFrames[index], fit: BoxFit.cover),
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                   _trimControls(start: _videoStart, end: _videoEnd, duration: ((_videoMetadata?['durationMs'] as num?)?.toDouble() ?? 0) / 1000, onChanged: (range) => setState(() { _videoStart = range.start; _videoEnd = range.end; })),
                   const SizedBox(height: 8),
@@ -718,7 +793,7 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Trim audio and save a clean M4A copy. Use Extract Audio in Video Editor for video soundtracks.',
+            'Trim AAC/M4A audio and save a clean M4A copy. Use Extract Audio for standard MP4 videos with AAC sound.',
             style: TextStyle(color: Colors.white70, fontSize: 13),
           ),
           const SizedBox(height: 14),

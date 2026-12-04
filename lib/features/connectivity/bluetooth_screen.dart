@@ -141,11 +141,18 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
             final bonded = (event['bonded'] as bool?) ?? false;
             setState(() {
               final idx = _classicDevices.indexWhere((d) => d.address == address);
-              final item = _ClassicDevice(name: name, address: address, rssi: rssi, bonded: bonded);
               if (idx >= 0) {
-                _classicDevices[idx] = item;
+                final existing = _classicDevices[idx];
+                _classicDevices[idx] = _ClassicDevice(
+                  name: name.isNotEmpty ? name : existing.name,
+                  address: address,
+                  rssi: rssi == -100 ? existing.rssi : rssi,
+                  bonded: bonded || existing.bonded,
+                );
               } else {
-                _classicDevices.add(item);
+                _classicDevices.add(
+                  _ClassicDevice(name: name, address: address, rssi: rssi, bonded: bonded),
+                );
               }
             });
           } else if (eventType == 'discovery_finished') {
@@ -654,7 +661,15 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
   }
 
   Widget _buildScanResultCard(ScanResult r) {
-    final name = r.device.platformName.isNotEmpty ? r.device.platformName : (r.advertisementData.advName.isNotEmpty ? r.advertisementData.advName : 'Unknown BLE Device');
+    final classicMatch = _classicDevices.where(
+      (device) => _sameAddress(device.address, r.device.remoteId.str),
+    );
+    final classicName = classicMatch.isNotEmpty ? classicMatch.first.name : '';
+    final name = r.device.platformName.isNotEmpty
+        ? r.device.platformName
+        : (r.advertisementData.advName.isNotEmpty
+            ? r.advertisementData.advName
+            : (classicName.isNotEmpty ? classicName : 'Unnamed BLE Device'));
     final rssi = r.rssi;
     final isConnected = _sameAddress(_systemConnectedAddress, r.device.remoteId.str);
 

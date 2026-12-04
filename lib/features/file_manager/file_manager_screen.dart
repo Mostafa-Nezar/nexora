@@ -49,11 +49,19 @@ class _FileManagerScreenState extends State<FileManagerScreen>
       final result = await FilePicker.platform.pickFiles(allowMultiple: multiple);
       if (!mounted) return;
       if (result != null && result.files.isNotEmpty) {
-        setState(() => _pickedFiles = result.files);
-        final count = result.files.length;
+        final additions = result.files.where((candidate) {
+          final candidateKey = candidate.path ?? candidate.name;
+          return !_pickedFiles.any(
+            (existing) => (existing.path ?? existing.name) == candidateKey,
+          );
+        }).toList();
+        setState(() => _pickedFiles.addAll(additions));
+        final count = additions.length;
         AppToast.success(context, count == 1
-            ? 'Selected: ${result.files.first.name}'
-            : 'Selected $count files');
+            ? 'Added: ${additions.first.name}'
+            : count == 0
+                ? 'Those files are already selected.'
+                : 'Added $count files');
       }
     } catch (e) {
       if (mounted) AppToast.error(context, 'Could not pick file: $e');
@@ -834,12 +842,8 @@ class _FileManagerScreenState extends State<FileManagerScreen>
                 icon: Icons.bluetooth_rounded,
                 color: Colors.lightBlueAccent,
                 title: 'Share via Bluetooth',
-                subtitle: _pickedFiles.length > 1
-                    ? 'Send ${_pickedFiles.length} selected files via Bluetooth'
-                    : 'Send file via Bluetooth',
-                onTap: () => _shareFilesViaBluetooth(
-                  _pickedFiles.length > 1 ? _pickedFiles : [file],
-                ),
+                subtitle: 'Send this file via Bluetooth',
+                onTap: () => _shareFilesViaBluetooth([file]),
               ),
               _buildSheetAction(
                 ctx,
