@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../media_tools/media_tools_screen.dart';
+import '../location/location_screen.dart';
 import '../scanner/scanner_screen.dart';
 import '../security/security_screen.dart';
 import '../utilities/utilities_screen.dart';
@@ -70,6 +71,17 @@ class UtilitiesSecurityHubPage extends StatelessWidget {
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const SecurityScreen()),
+          ),
+        ),
+        _HubCardData(
+          title: 'Location',
+          subtitle: 'GPS, Coordinates, Maps',
+          icon: Icons.location_on,
+          bgColor: const Color(0xFF0B2926),
+          accentColor: Colors.tealAccent,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const LocationScreen()),
           ),
         ),
       ],

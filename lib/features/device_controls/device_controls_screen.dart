@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:geolocator/geolocator.dart';
 import '../connectivity/bluetooth_screen.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/native_context_menu_wrapper.dart';
@@ -39,6 +40,65 @@ class _DeviceControlsScreenState extends State<DeviceControlsScreen> {
 
   // Device Info
   Map<String, dynamic> _deviceData = {};
+
+  // GPS Test
+  bool _isTestingGps = false;
+  Position? _gpsPosition;
+  String? _gpsError;
+  int? _gpsResponseMs;
+
+  Future<void> _testGps() async {
+    setState(() {
+      _isTestingGps = true;
+      _gpsError = null;
+    });
+
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        throw StateError('Location services are disabled on this device.');
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          throw StateError('Location permission denied.');
+        }
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        throw StateError(
+          'Location permission permanently denied. Enable it in settings.',
+        );
+      }
+
+      final stopwatch = Stopwatch()..start();
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
+      stopwatch.stop();
+
+      if (mounted) {
+        setState(() {
+          _gpsPosition = position;
+          _gpsResponseMs = stopwatch.elapsedMilliseconds;
+          _isTestingGps = false;
+        });
+        AppToast.success(context, 'GPS test completed.');
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _gpsError = error.toString();
+          _isTestingGps = false;
+        });
+        AppToast.error(context, 'GPS test failed.');
+      }
+    }
+  }
 
   Future<void> _toggleTorch(bool value) async {
     try {
@@ -313,6 +373,140 @@ class _DeviceControlsScreenState extends State<DeviceControlsScreen> {
                     fontFamily: 'monospace',
                   ),
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // GPS Hardware Test
+          _buildCard(
+            title: 'GPS & Location Hardware Test',
+            icon: Icons.gps_fixed,
+            accentColor: Colors.greenAccent,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ElevatedButton.icon(
+                  onPressed: _isTestingGps ? null : _testGps,
+                  icon: _isTestingGps
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.black,
+                          ),
+                        )
+                      : const Icon(Icons.my_location),
+                  label: Text(_isTestingGps ? 'Testing GPS...' : 'Run GPS Test'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.greenAccent,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+                if (_gpsError != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.redAccent.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Text(
+                      _gpsError!,
+                      style: const TextStyle(color: Colors.redAccent),
+                    ),
+                  ),
+                ],
+                if (_gpsPosition != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.greenAccent.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'GPS Coordinates',
+                              style: TextStyle(
+                                color: Colors.greenAccent,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Copy Coordinates',
+                              icon: const Icon(
+                                Icons.copy,
+                                size: 18,
+                                color: Colors.white70,
+                              ),
+                              onPressed: () {
+                                final coords =
+                                    '${_gpsPosition!.latitude.toStringAsFixed(6)}, ${_gpsPosition!.longitude.toStringAsFixed(6)}';
+                                Clipboard.setData(ClipboardData(text: coords));
+                                AppToast.success(
+                                  context,
+                                  'Coordinates copied to clipboard.',
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Lat: ${_gpsPosition!.latitude.toStringAsFixed(6)}\nLng: ${_gpsPosition!.longitude.toStringAsFixed(6)}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontFamily: 'monospace',
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 6,
+                          children: [
+                            Text(
+                              'Accuracy: ${_gpsPosition!.accuracy.toStringAsFixed(1)} m',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                            Text(
+                              'Altitude: ${_gpsPosition!.altitude.toStringAsFixed(1)} m',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                            if (_gpsResponseMs != null)
+                              Text(
+                                'Fix Time: ${_gpsResponseMs} ms',
+                                style: const TextStyle(
+                                  color: Colors.greenAccent,
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
