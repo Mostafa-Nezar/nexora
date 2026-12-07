@@ -6,6 +6,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'bluetooth_screen.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class ConnectivityScreen extends StatefulWidget {
   const ConnectivityScreen({super.key});
@@ -87,13 +88,12 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'Connectivity & Networks',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: const Color(0xFF041E26),
-        elevation: 0,
+        backgroundColor: Color(0xFF041E26),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

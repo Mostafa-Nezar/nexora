@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/native_context_menu_wrapper.dart';
 import '../device_sharing/device_sharing_screen.dart';
@@ -344,14 +345,12 @@ class _FileManagerScreenState extends State<FileManagerScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'File Manager & Storage',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
         backgroundColor: AppColors.background,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),

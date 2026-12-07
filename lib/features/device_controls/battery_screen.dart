@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:battery_plus/battery_plus.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class BatteryScreen extends StatefulWidget {
   const BatteryScreen({super.key});
@@ -97,14 +98,12 @@ class _BatteryScreenState extends State<BatteryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
+      appBar: NexoraAppBar(
         title: const Text(
           'Battery & Power',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
         backgroundColor: AppColors.background,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: Colors.cyanAccent),

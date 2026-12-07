@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 import 'models/transfer_models.dart';
 import 'services/device_sharing_service.dart';
 
@@ -335,9 +336,8 @@ class _DeviceSharingScreenState extends State<DeviceSharingScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
+      appBar: NexoraAppBar(
         backgroundColor: const Color(0xFF0C192E),
-        elevation: 0,
         title: Row(
           children: [
             AnimatedBuilder(

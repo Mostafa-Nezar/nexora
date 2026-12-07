@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class _ClassicDevice {
   final String name;
@@ -442,13 +443,12 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
+      appBar: NexoraAppBar(
         title: const Text(
           'Bluetooth & Specs',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
         backgroundColor: const Color(0xFF0A192F),
-        elevation: 0,
         actions: [
           if (isBtOn)
             IconButton(
@@ -819,7 +819,10 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
           if (r.advertisementData.serviceUuids.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
-              'Services: ${r.advertisementData.serviceUuids.map((u) => u.toString().substring(0, 8)).join(", ")}',
+              'Services: ${r.advertisementData.serviceUuids.map((u) {
+                final s = u.toString();
+                return s.length > 8 ? s.substring(0, 8) : s;
+              }).join(", ")}',
               style: const TextStyle(color: Colors.cyanAccent, fontSize: 11),
             ),
           ],

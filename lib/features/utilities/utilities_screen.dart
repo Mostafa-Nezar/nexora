@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 import 'widgets/calculator_tool.dart';
 import 'widgets/timer_stopwatch_tool.dart';
 import 'widgets/unit_converter_tool.dart';
@@ -76,13 +77,12 @@ class _UtilitiesScreenState extends State<UtilitiesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'Utilities & System Integrations',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: const Color(0xFF111827),
-        elevation: 0,
+        backgroundColor: Color(0xFF111827),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

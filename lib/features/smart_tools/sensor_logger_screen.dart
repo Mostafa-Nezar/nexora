@@ -6,6 +6,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class SensorLoggerScreen extends StatefulWidget {
   const SensorLoggerScreen({super.key});
@@ -94,10 +95,9 @@ class _SensorLoggerScreenState extends State<SensorLoggerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: const Text('Sensor Data Logger', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      appBar: const NexoraAppBar(
+        title: Text('Sensor Data Logger', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         backgroundColor: AppColors.background,
-        elevation: 0,
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

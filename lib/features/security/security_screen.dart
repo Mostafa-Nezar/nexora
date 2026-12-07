@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class SecurityScreen extends StatefulWidget {
   const SecurityScreen({super.key});
@@ -92,13 +93,12 @@ class _SecurityScreenState extends State<SecurityScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'Security & Biometrics',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: const Color(0xFF200717),
-        elevation: 0,
+        backgroundColor: Color(0xFF200717),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

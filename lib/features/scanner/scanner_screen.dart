@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/native_context_menu_wrapper.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class ScannerScreen extends StatefulWidget {
   const ScannerScreen({super.key});
@@ -32,13 +33,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'Scanner & Vision',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: const Color(0xFF04201A),
-        elevation: 0,
+        backgroundColor: Color(0xFF04201A),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -226,10 +226,9 @@ class _LiveBarcodeScannerPageState extends State<_LiveBarcodeScannerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
+      appBar: NexoraAppBar(
         title: const Text('Scan QR / Barcode', style: TextStyle(color: Colors.white)),
         backgroundColor: const Color(0xFF04201A),
-        iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           IconButton(
             icon: const Icon(Icons.flash_on, color: Colors.amberAccent),

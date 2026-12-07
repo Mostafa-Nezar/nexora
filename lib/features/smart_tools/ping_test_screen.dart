@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class PingTestScreen extends StatefulWidget {
   const PingTestScreen({super.key});
@@ -71,10 +72,9 @@ class _PingTestScreenState extends State<PingTestScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: const Text('Live Network Ping Test', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      appBar: const NexoraAppBar(
+        title: Text('Live Network Ping Test', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         backgroundColor: AppColors.background,
-        elevation: 0,
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

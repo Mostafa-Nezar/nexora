@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class MediaToolsScreen extends StatefulWidget {
   const MediaToolsScreen({super.key});
@@ -275,13 +276,12 @@ class _MediaToolsScreenState extends State<MediaToolsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'Media & Audio/Video Tools',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: const Color(0xFF03221C),
-        elevation: 0,
+        backgroundColor: Color(0xFF03221C),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

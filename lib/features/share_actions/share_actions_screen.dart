@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/native_context_menu_wrapper.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class ShareActionsScreen extends StatefulWidget {
   const ShareActionsScreen({super.key});
@@ -92,13 +93,12 @@ class _ShareActionsScreenState extends State<ShareActionsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'Share & Native OS Actions',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: const Color(0xFF1A0A2A),
-        elevation: 0,
+        backgroundColor: Color(0xFF1A0A2A),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

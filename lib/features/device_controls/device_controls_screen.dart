@@ -10,6 +10,7 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:geolocator/geolocator.dart';
 import '../connectivity/bluetooth_screen.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 import '../../core/widgets/native_context_menu_wrapper.dart';
 
 class DeviceControlsScreen extends StatefulWidget {
@@ -245,13 +246,12 @@ class _DeviceControlsScreenState extends State<DeviceControlsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF030712),
-      appBar: AppBar(
-        title: const Text(
+      appBar: const NexoraAppBar(
+        title: Text(
           'Device Controls & Hardware',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: const Color(0xFF08152B),
-        elevation: 0,
+        backgroundColor: Color(0xFF08152B),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

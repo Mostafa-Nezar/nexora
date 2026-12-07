@@ -108,11 +108,22 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
       decoration: BoxDecoration(
-        color: AppColors.background,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            AppColors.surface.withValues(alpha: 0.55),
+            AppColors.background,
+          ],
+        ),
         border: Border(
+          top: BorderSide(
+            color: Colors.white.withValues(alpha: 0.08),
+            width: 0.5,
+          ),
           bottom: BorderSide(
             color: Colors.white.withValues(alpha: 0.06),
-            width: 1,
+            width: 0.5,
           ),
         ),
       ),

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class DeviceHealthScreen extends StatefulWidget {
   const DeviceHealthScreen({super.key});
@@ -127,10 +128,9 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
+      appBar: NexoraAppBar(
         title: const Text('Device Health Report', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         backgroundColor: AppColors.background,
-        elevation: 0,
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh, color: Color(0xFF10B981)),

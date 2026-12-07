@@ -4,6 +4,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/nexora_app_bar.dart';
 
 class QrGeneratorScreen extends StatefulWidget {
   const QrGeneratorScreen({super.key});
@@ -46,10 +47,9 @@ class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: const Text('Wi-Fi & Text QR Generator', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      appBar: const NexoraAppBar(
+        title: Text('Wi-Fi & Text QR Generator', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         backgroundColor: AppColors.background,
-        elevation: 0,
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
